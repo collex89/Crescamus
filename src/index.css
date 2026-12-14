@@ -5786,3 +5786,106 @@ a.settings-row {
   color: #f3f4f6;
   font-size: 15px;
 }
+
+/* Home "Pray together" banner: same family as the Saints/Classics banners,
+   but a little bolder so the new feature gets noticed. */
+.pray-together-banner {
+  margin-bottom: 16px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  cursor: pointer;
+  background: linear-gradient(135deg, var(--primary) 0%, #152b66 100%);
+  border: 1px solid rgba(var(--secondary-rgb), 0.5);
+  color: #fff;
+}
+.pray-together-banner h4 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 15px;
+  color: #fff;
+}
+.pray-together-banner p {
+  margin: 3px 0 0;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.8);
+}
+.pray-together-banner-icon {
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--secondary);
+  color: #1b2330;
+}
+.new-pill {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--secondary);
+  color: #1b2330;
+}
+
+/* Call button in a chat's header, and call links shown as a Join card. */
+.chat-call-btn {
+  color: var(--primary);
+}
+.chat-call-invite {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 190px;
+}
+.chat-call-invite-icon {
+  flex-shrink: 0;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--secondary);
+  color: #1b2330;
+}
+.chat-call-invite strong {
+  display: block;
+  font-size: 14px;
+  margin-bottom: 6px;
+}
+.chat-call-invite button {
+  border: none;
+  border-radius: 999px;
+  padding: 7px 16px;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  background: var(--secondary);
+  color: #1b2330;
+}
+
+/* "Pray Together" circle in Home's top row. */
+.story-ring-call { position: relative; }
+.story-new-dot {
+  position: absolute;
+  top: -4px;
+  right: -8px;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--secondary);
+  color: #1b2330;
+  border: 2px solid var(--background);
+}
+.story-title.story-title-wide { max-width: 80px; }

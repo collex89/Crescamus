@@ -151,14 +151,21 @@ async function ackReminder(notification) {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
+  // Call invites carry the call's /call/<code> address. An open app is told
+  // to open the call itself (see CallHost); otherwise the address opens the
+  // app straight into the call.
+  const url = event.notification.data && event.notification.data.url;
   event.waitUntil(
     Promise.all([
       ackReminder(event.notification),
       self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
         for (const client of clientList) {
-          if ('focus' in client) return client.focus();
+          if ('focus' in client) {
+            if (url) client.postMessage({ type: 'open-call', url });
+            return client.focus();
+          }
         }
-        if (self.clients.openWindow) return self.clients.openWindow('/');
+        if (self.clients.openWindow) return self.clients.openWindow(url || '/');
       }),
     ])
   );
@@ -189,6 +196,24 @@ self.addEventListener('push', (event) => {
       }
 
       const clientList = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+
+      // "X is calling you": show it unless Crescamus is on screen right now
+      // (an app left open in the background still needs to hear the call).
+      if (payload.call) {
+        if (clientList.some((c) => c.visibilityState === 'visible')) return;
+        await self.registration.showNotification(payload.title, {
+          body: payload.body,
+          icon: '/icons/icon-192.png',
+          badge: '/icons/icon-192.png',
+          tag: payload.tag,
+          renotify: true,
+          requireInteraction: true,
+          vibrate: ALARM_VIBRATION,
+          data: { url: payload.url },
+        });
+        return;
+      }
+
       if (clientList.length > 0) return;
 
       const options = {

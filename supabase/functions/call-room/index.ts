@@ -1,6 +1,8 @@
 // Voice/video calls ("Pray Together"). The audio and video run on LiveKit
 // Cloud; this function is the gatekeeper in front of it. It:
-//   create   -- starts a call for the signed-in user and returns its code
+//   create   -- starts a call for the signed-in user and returns its code;
+//               with 'invite' (a user id) it also pushes "X is calling you"
+//               to that person's devices, which opens the call when tapped
 //   info     -- what the lobby shows before joining (title, host)
 //   join     -- checks the caller may join, then signs a LiveKit access token
 //   end      -- host only: closes the call for everyone
@@ -21,6 +23,7 @@
 //   LIVEKIT_API_SECRET  -- same place; never commit it
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import webpush from "npm:web-push@3.6.7";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -39,6 +42,12 @@ const MAX_CALLS_PER_HOUR = 10;
 const MAX_PEOPLE_PER_CALL = 30;
 const CODE_PATTERN = /^[a-z0-9]{10}$/;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const VAPID_PUBLIC_KEY = Deno.env.get("VAPID_PUBLIC_KEY") ?? "";
+const VAPID_PRIVATE_KEY = Deno.env.get("VAPID_PRIVATE_KEY") ?? "";
+const VAPID_SUBJECT = Deno.env.get("VAPID_SUBJECT") ?? "";
+const pushReady = !!(VAPID_PUBLIC_KEY && VAPID_PRIVATE_KEY && VAPID_SUBJECT);
+if (pushReady) webpush.setVapidDetails(VAPID_SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
@@ -112,6 +121,35 @@ async function setCohostBadge(room: string, identity: string, cohost: boolean) {
     /* start fresh */
   }
   await roomService("UpdateParticipant", room, { identity, metadata: JSON.stringify({ ...meta, cohost }) }).catch(() => {});
+}
+
+// ---- "X is calling you" ------------------------------------------------------
+
+// Same push subscriptions and keys as send-interaction-push. Best effort:
+// the chat message the app also sends is the record if this doesn't arrive.
+async function pushCallInvite(recipientId: string, callerName: string, code: string, title: string) {
+  if (!pushReady) return;
+  const { data: subs } = await admin
+    .from("push_subscriptions")
+    .select("endpoint, p256dh, auth")
+    .eq("user_id", recipientId);
+  const payload = JSON.stringify({
+    title: `${callerName} is calling you`,
+    body: title && title !== "Prayer call" && !title.startsWith("Call with ") ? `${title}. Tap to join.` : "Tap to join the call.",
+    tag: `call-${code}`,
+    url: `/call/${code}`,
+    call: true,
+  });
+  for (const sub of subs ?? []) {
+    try {
+      await webpush.sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, payload, { TTL: 120, urgency: "high" });
+    } catch (err) {
+      const status = (err as { statusCode?: number })?.statusCode;
+      if (status === 404 || status === 410) {
+        await admin.from("push_subscriptions").delete().eq("endpoint", sub.endpoint);
+      }
+    }
+  }
 }
 
 // ---- helpers ----------------------------------------------------------------
@@ -190,7 +228,7 @@ Deno.serve(async (req) => {
   const { data: { user } } = await userClient.auth.getUser();
   if (!user) return json({ error: "Please sign in to use calls." }, 401);
 
-  let body: { action?: string; code?: string; title?: string; target?: string };
+  let body: { action?: string; code?: string; title?: string; target?: string; invite?: string };
   try {
     body = await req.json();
   } catch {
@@ -211,7 +249,14 @@ Deno.serve(async (req) => {
     for (let attempt = 0; attempt < 3; attempt++) {
       const code = newCode();
       const { error } = await admin.from("call_rooms").insert({ code, title, host_id: user.id });
-      if (!error) return json({ code, title });
+      if (!error) {
+        const invite = body.invite ?? "";
+        if (UUID_PATTERN.test(invite) && invite !== user.id && !(await eitherBlocked(user.id, invite))) {
+          const { data: me } = await admin.from("profiles").select("full_name, username").eq("id", user.id).maybeSingle();
+          await pushCallInvite(invite, me?.full_name || me?.username || "Someone", code, title);
+        }
+        return json({ code, title });
+      }
       if (!String(error.message).includes("duplicate")) return json({ error: error.message }, 500);
     }
     return json({ error: "Could not start the call. Please try again." }, 500);

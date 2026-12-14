@@ -35,7 +35,8 @@ async function callRoom(body) {
   return data;
 }
 
-export const createCall = (title) => callRoom({ action: 'create', title });
+// invite: a user id to send an 'X is calling you' notification to.
+export const createCall = (title, invite) => callRoom({ action: 'create', title, invite });
 export const getCallInfo = (code) => callRoom({ action: 'info', code });
 export const joinCall = (code) => callRoom({ action: 'join', code });
 export const endCall = (code) => callRoom({ action: 'end', code });
@@ -45,6 +46,12 @@ export const moderateCall = (code, action, target) => callRoom({ action, code, t
 // ---- arriving through a /call/<code> link --------------------------------
 // The code is parked in localStorage first, so it survives signing in
 // (including the round trip through Google) before the call opens.
+
+// The code in a /call/<code> address or full call link, if it is one.
+export function callCodeFromUrl(url) {
+  const match = String(url || '').match(/\/call\/([a-z0-9]{10})(?:[/?#]|$)/);
+  return match ? match[1] : null;
+}
 
 export function captureCallLinkFromUrl() {
   if (typeof window === 'undefined') return;
@@ -76,6 +83,8 @@ export function takePendingCall() {
 const listeners = new Set();
 
 // request: { code } to join an existing call, or { start: true } to start one.
+// A start request may also carry title (prefilled name), inviteUserId (who
+// gets the 'is calling you' notification) and onCreated(code).
 export function openCall(request) {
   listeners.forEach((fn) => fn(request));
 }

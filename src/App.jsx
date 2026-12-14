@@ -6,7 +6,7 @@ import { saveSnapshot, loadSnapshot, readStoredSession, isNetworkError } from '.
 import InstallPrompt from './components/InstallPrompt';
 import GetAppButton, { InstallLinkSheet } from './components/GetAppButton';
 import CallHost from './components/CallHost';
-import { openCall } from './lib/calls';
+import { openCall, callLink, callCodeFromUrl } from './lib/calls';
 import { loadBibleChapter, versionHasBook, BIBLE_VERSIONS } from './lib/bible';
 import { loadBookChapter, BOOKS_LIBRARY } from './lib/books';
 import { getDailyVerse } from './data/dailyVerses';
@@ -387,6 +387,11 @@ const Icons = {
       <polygon points="22 8 16 12 22 16 22 8"/>
     </svg>
   ),
+  Phone: ({ size = 20 }) => (
+    <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/>
+    </svg>
+  ),
   MoreVertical: () => (
     <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" stroke="none">
       <circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/>
@@ -639,6 +644,10 @@ export default function App() {
 
   // Main UI Navigation States
   const [activeTab, setActiveTab] = useState('home'); // 'home' | 'bible' | 'prayers' | 'audio' | 'profile'
+  // Whether the Home "Pray together" banner has been tapped (hides its "New" label).
+  const [callsSeen, setCallsSeen] = useState(() => {
+    try { return localStorage.getItem('crescamus-calls-seen') === '1'; } catch { return false; }
+  });
   const [subView, setSubView] = useState(null); // null | 'search' | 'saints' | 'saintsBrowse' | 'person'
   const [saintCategoryFilter, setSaintCategoryFilter] = useState('All');
   const [saintSearchQuery, setSaintSearchQuery] = useState('');
@@ -3378,6 +3387,29 @@ export default function App() {
     setChatImage({ file, preview: URL.createObjectURL(file) });
   };
 
+  // The phone button in a chat: starts a call named after the other person,
+  // pushes them "X is calling you" (done by the call-room function), and,
+  // once the call exists, drops its link into the chat, where it shows as a
+  // "Join call" card (see the chat bubble rendering).
+  const startCallWith = (chatUser) => {
+    openCall({
+      start: true,
+      title: `Call with ${chatUser.name}`,
+      inviteUserId: chatUser.userId,
+      inviteName: chatUser.name.split(' ')[0],
+      onCreated: async (code) => {
+        const text = `Join my call on Crescamus: ${callLink(code)}`;
+        if (isSupabaseConfigured && session) {
+          const { error } = await api.sendMessage(session.user.id, chatUser.userId, text, null);
+          if (error) return;
+          const fresh = await api.fetchMessages(session.user.id, chatUser.userId);
+          setChatMessages(fresh);
+          api.fetchConversations(session.user.id).then(setConversations);
+        }
+      },
+    });
+  };
+
   const handleSendMessage = async (e) => {
     e.preventDefault();
     const text = chatInput.trim();
@@ -4860,7 +4892,9 @@ export default function App() {
                     <img src={activeChatUser.avatar} className="chat-header-avatar" alt={activeChatUser.name} />
                     <span>{activeChatUser.name}</span>
                   </div>
-                  <div style={{ width: '24px' }}></div>
+                  <button className="icon-btn chat-call-btn" onClick={() => startCallWith(activeChatUser)} aria-label={`Call ${activeChatUser.name}`}>
+                    <Icons.Phone size={22} />
+                  </button>
                 </div>
 
                 <div className="chat-messages-list" ref={chatScrollRef}>
@@ -4881,7 +4915,20 @@ export default function App() {
                           <div className={`chat-bubble-row ${m.fromMe ? 'mine' : 'theirs'}`}>
                             <div className="chat-bubble">
                               {m.image && <img src={m.image} className="chat-bubble-image" alt="Attachment" />}
-                              {m.text && <span>{m.text}</span>}
+                              {m.text && (() => {
+                                // Call links (sent by the chat's call button) show as a Join card.
+                                const callCode = callCodeFromUrl(m.text);
+                                if (!callCode) return <span>{m.text}</span>;
+                                return (
+                                  <div className="chat-call-invite">
+                                    <span className="chat-call-invite-icon"><Icons.Phone size={18} /></span>
+                                    <div>
+                                      <strong>{m.fromMe ? 'You started a call' : `${activeChatUser.name.split(' ')[0]} invited you to a call`}</strong>
+                                      <button type="button" onClick={() => openCall({ code: callCode })}>Join call</button>
+                                    </div>
+                                  </div>
+                                );
+                              })()}
                             </div>
                             {m.createdAt && <span className="chat-bubble-time">{formatMessageTime(m.createdAt)}</span>}
                           </div>
@@ -6278,6 +6325,20 @@ export default function App() {
                         <span className="story-title">{story.title}</span>
                       </div>
                     ))}
+                    {/* Calls: also up here, the most-seen spot on Home. */}
+                    <div className="story-item" onClick={() => {
+                      try { localStorage.setItem('crescamus-calls-seen', '1'); } catch { /* private mode */ }
+                      setCallsSeen(true);
+                      openCall({ start: true });
+                    }}>
+                      <div className="story-ring unread story-ring-call">
+                        <div className="story-avatar-mock">
+                          <Icons.Phone />
+                        </div>
+                        {!callsSeen && <span className="story-new-dot">New</span>}
+                      </div>
+                      <span className="story-title story-title-wide">Pray Together</span>
+                    </div>
                   </div>
 
                   {/* Pinned Daily Verse Card */}
@@ -6323,6 +6384,24 @@ export default function App() {
                       </div>
                     );
                   })()}
+
+                  {/* Pray together (calls): first banner on Home, with a "New"
+                      label until it's tapped once. People weren't finding the
+                      feature on the Prayers tab alone. */}
+                  <div className="card pray-together-banner" onClick={() => {
+                    try { localStorage.setItem('crescamus-calls-seen', '1'); } catch { /* private mode */ }
+                    setCallsSeen(true);
+                    openCall({ start: true });
+                  }}>
+                    <div>
+                      <h4>
+                        Pray together
+                        {!callsSeen && <span className="new-pill">New</span>}
+                      </h4>
+                      <p>Voice and video calls with the Bible built in.</p>
+                    </div>
+                    <span className="pray-together-banner-icon"><Icons.Phone size={20} /></span>
+                  </div>
 
                   {/* Saints Quick Discover Banner — the Saints library otherwise
                       has no obvious entry point from Home, where most people land. */}

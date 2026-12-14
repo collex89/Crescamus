@@ -481,7 +481,7 @@ export default function CallRoom({ request, onClose }) {
   const [phase, setPhase] = useState('lobby'); // lobby | connecting | live | ended
   const [info, setInfo] = useState(null);
   const [infoError, setInfoError] = useState('');
-  const [title, setTitle] = useState('');
+  const [title, setTitle] = useState(request.title || '');
   const [micOn, setMicOn] = useState(true); // lobby choice (and demo mode)
   const [camOn, setCamOn] = useState(false);
   const [facing, setFacing] = useState('user');
@@ -761,9 +761,10 @@ export default function CallRoom({ request, onClose }) {
     try {
       let callCode = code;
       if (!callCode) {
-        const created = await createCall(title.trim() || 'Prayer call');
+        const created = await createCall(title.trim() || 'Prayer call', request.inviteUserId);
         callCode = created.code;
         setCode(callCode);
+        request.onCreated?.(callCode);
       }
       const joined = await joinCall(callCode);
       setCallTitle(joined.title);
@@ -942,8 +943,12 @@ export default function CallRoom({ request, onClose }) {
           <div className="call-lobby-badge"><BookIcon /></div>
           {isStart ? (
             <>
-              <h2>Start a call</h2>
-              <p>Pray, read and talk together, with the Bible open inside the call.</p>
+              <h2>{request.inviteName ? `Call ${request.inviteName}` : 'Start a call'}</h2>
+              <p>
+                {request.inviteName
+                  ? `${request.inviteName} will get a notification and a chat message with a button to join.`
+                  : 'Pray, read and talk together, with the Bible open inside the call.'}
+              </p>
               <label className="call-field">
                 <span>Name your call</span>
                 <input value={title} maxLength={80} placeholder="Prayer call" onChange={(e) => setTitle(e.target.value)} />
