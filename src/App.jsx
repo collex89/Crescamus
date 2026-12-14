@@ -5,6 +5,8 @@ import * as api from './lib/api';
 import { saveSnapshot, loadSnapshot, readStoredSession, isNetworkError } from './lib/offlineSnapshot';
 import InstallPrompt from './components/InstallPrompt';
 import GetAppButton, { InstallLinkSheet } from './components/GetAppButton';
+import CallHost from './components/CallHost';
+import { openCall } from './lib/calls';
 import { loadBibleChapter, versionHasBook, BIBLE_VERSIONS } from './lib/bible';
 import { loadBookChapter, BOOKS_LIBRARY } from './lib/books';
 import { getDailyVerse } from './data/dailyVerses';
@@ -3837,6 +3839,7 @@ export default function App() {
           of the very button a first-time visitor is deciding whether to tap. */}
       <InstallPrompt enabled={isLoggedIn && !splashActive && !passwordRecoveryMode} aboveNav />
       <InstallLinkSheet enabled={!splashActive && !passwordRecoveryMode} />
+      <CallHost enabled={isLoggedIn && !splashActive && !passwordRecoveryMode} />
       {/* Notch element */}
       <div className="device-notch">
         <div className="device-speaker"></div>
@@ -6633,6 +6636,17 @@ export default function App() {
                       </div>
                     </div>
                     <span className="streak-flame"><Icons.Flame /></span>
+                  </div>
+
+                  {/* Voice/video calls with the Bible built in (CallHost). */}
+                  <div className="pray-together-card">
+                    <div className="pray-together-text">
+                      <h4>Pray together</h4>
+                      <p>Start a voice or video call with the Bible open inside it. Share a passage and it opens on everyone's screen.</p>
+                    </div>
+                    <button type="button" className="pray-together-btn" onClick={() => openCall({ start: true })}>
+                      Start a call
+                    </button>
                   </div>
 
                   <h3 style={{ fontSize: '15px', marginBottom: '12px', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Liturgy & Daily Prayers</h3>

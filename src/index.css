@@ -5739,3 +5739,50 @@ a.settings-row {
   gap: 10px;
 }
 
+
+/* ---- Pray together (calls) ---- */
+.pray-together-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 20px;
+  margin-bottom: 24px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  border: 1px solid rgba(var(--secondary-rgb), 0.45);
+  box-shadow: var(--shadow-md);
+}
+.pray-together-text h4 {
+  margin: 0 0 4px;
+  font-family: var(--font-display);
+  font-size: 17px;
+  color: var(--text);
+}
+.pray-together-text p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+.pray-together-btn {
+  align-self: flex-start;
+  border: none;
+  border-radius: 999px;
+  padding: 11px 20px;
+  font-size: 15px;
+  font-weight: 700;
+  background: var(--primary);
+  color: #fff;
+  cursor: pointer;
+}
+.call-loading {
+  position: fixed;
+  inset: 0;
+  z-index: 5000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #0b0f19;
+  color: #f3f4f6;
+  font-size: 15px;
+}
