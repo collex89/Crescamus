@@ -23,7 +23,8 @@ import './CallRoom.css';
 
 const READABLE_VERSIONS = BIBLE_VERSIONS.filter((v) => v.available);
 const BOOK_BY_ID = Object.fromEntries(BIBLE_BOOKS.map((b) => [b.id, b]));
-const REACTIONS = ['🙏', '❤️', '👏', '🙌', '😊', 'Amen'];
+const REACTIONS = ['🙏', '❤️', '👏', '🙌', '🔥', 'Amen'];
+const MAX_PEOPLE_PER_CALL = 30; // enforced by the call-room function
 const MAX_CHAT_LENGTH = 500;
 const MAX_CHAT_MESSAGES = 200;
 
@@ -115,6 +116,35 @@ const HangUpIcon = () => svg(<path d="M3.6 14.6c-.5-.5-.5-1.3 0-1.8 4.6-4.4 12.2
 const InviteIcon = ({ size }) => svg(<><circle cx="9" cy="8" r="4" /><path d="M2 21a7 7 0 0 1 14 0M19 8v6M16 11h6" /></>, size);
 const CloseIcon = () => svg(<path d="M18 6L6 18M6 6l12 12" />);
 const SendIcon = () => svg(<path d="M22 2L11 13M22 2l-7 20-4-9-9-4z" />, 20);
+const SpeakerIcon = () => svg(<><path d="M11 5L6 9H2v6h4l5 4z" /><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" /></>, 20);
+
+// ---- sound output -----------------------------------------------------------
+
+const isSafari = () => /^((?!chrome|android|crios|fxios).)*safari/i.test(navigator.userAgent);
+const canPickOutput = () =>
+  typeof HTMLMediaElement !== 'undefined' && 'setSinkId' in HTMLMediaElement.prototype && !isSafari();
+
+function devicePlatform() {
+  const ua = navigator.userAgent;
+  if (/android/i.test(ua)) return 'android';
+  if (/iphone|ipad|ipod/i.test(ua) || (/macintosh/i.test(ua) && navigator.maxTouchPoints > 1)) return 'ios';
+  return 'other';
+}
+
+const OUTPUT_HELP = {
+  android:
+    "Android doesn't let apps in the browser pick the speaker. Call sound plays through your phone's loudspeaker, and moves to headphones or a Bluetooth device as soon as one is connected. To switch, connect or disconnect it.",
+  ios:
+    "iPhone doesn't let apps in the browser pick the speaker. Call sound moves to headphones or a Bluetooth device as soon as one is connected. To switch, connect or disconnect it.",
+  single: 'Only one sound output was found. Connect headphones, a Bluetooth device or a speaker, then tap the speaker button again.',
+  other: "This browser doesn't let Crescamus choose where sound plays. It uses your device's current sound output, which you can change in your system's sound settings.",
+};
+
+const outputLabel = (d) => {
+  const label = (d.label || '').replace(/^Default - /i, '');
+  if (d.deviceId === 'default') return label ? `System default (${label})` : 'System default';
+  return label || 'Speaker';
+};
 const ChevronLeft = () => svg(<path d="M15 18l-6-6 6-6" />, 20);
 const ChevronRight = () => svg(<path d="M9 18l6-6-6-6" />, 20);
 
@@ -367,7 +397,7 @@ function CallPeople({ open, people, myRole, onInvite, onAction, onClose }) {
   return (
     <aside className="call-panel call-people" hidden={!open} aria-label="People">
       <div className="call-panel-head">
-        <strong>People ({people.length})</strong>
+        <strong>People ({people.length} of {MAX_PEOPLE_PER_CALL})</strong>
         <button type="button" className="call-icon-btn" onClick={onClose} aria-label="Close people">
           <CloseIcon />
         </button>
@@ -464,6 +494,9 @@ export default function CallRoom({ request, onClose }) {
   const [trayOpen, setTrayOpen] = useState(false);
   const [leaveOpen, setLeaveOpen] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(null);
+  const [outputOpen, setOutputOpen] = useState(false);
+  const [outputs, setOutputs] = useState([]);
+  const [activeOutput, setActiveOutput] = useState('default');
   const [reconnecting, setReconnecting] = useState(false);
   const [audioBlocked, setAudioBlocked] = useState(false);
   const [shared, setShared] = useState(null);
@@ -861,6 +894,35 @@ export default function CallRoom({ request, onClose }) {
     bump();
   };
 
+  // Choosing where call sound plays. Only some browsers let a web app do
+  // this (setSinkId: computers mostly). Android browsers and iPhone Safari
+  // don't, so there the sheet explains how the phone routes sound instead.
+  const openOutputs = async () => {
+    setTrayOpen(false);
+    setOutputOpen(true);
+    if (!canPickOutput()) {
+      setOutputs([]);
+      return;
+    }
+    try {
+      const list = await Room.getLocalDevices('audiooutput', false);
+      setOutputs(list.filter((d) => d.deviceId));
+      setActiveOutput(roomRef.current?.getActiveDevice('audiooutput') || 'default');
+    } catch {
+      setOutputs([]);
+    }
+  };
+
+  const pickOutput = async (deviceId) => {
+    try {
+      if (roomRef.current) await roomRef.current.switchActiveDevice('audiooutput', deviceId);
+      setActiveOutput(deviceId);
+      setOutputOpen(false);
+    } catch {
+      flash("Couldn't switch to that device.");
+    }
+  };
+
   const togglePanel = (name) => {
     setTrayOpen(false);
     setPanel((p) => (p === name ? null : name));
@@ -958,9 +1020,14 @@ export default function CallRoom({ request, onClose }) {
             <strong>{callTitle || 'Prayer call'}</strong>
             <span>{people.length} {people.length === 1 ? 'person' : 'people'}</span>
           </div>
-          <button type="button" className={`call-pill${panel === 'people' ? ' active' : ''}`} onClick={() => togglePanel('people')}>
-            <PeopleIcon size={18} /> People
-          </button>
+          <div className="call-top-actions">
+            <button type="button" className="call-round-btn" onClick={openOutputs} aria-label="Sound output">
+              <SpeakerIcon />
+            </button>
+            <button type="button" className={`call-pill${panel === 'people' ? ' active' : ''}`} onClick={() => togglePanel('people')}>
+              <PeopleIcon size={18} /> People
+            </button>
+          </div>
         </header>
 
         {reconnecting && <div className="call-banner">Reconnecting…</div>}
@@ -1047,6 +1114,36 @@ export default function CallRoom({ request, onClose }) {
               <button type="button" className="call-sheet-btn danger" onClick={() => leave(true)}>End call for everyone</button>
               <button type="button" className="call-sheet-btn" onClick={() => leave(false)}>Leave, keep the call going</button>
               <button type="button" className="call-sheet-btn muted" onClick={() => setLeaveOpen(false)}>Cancel</button>
+            </div>
+          </div>
+        )}
+
+        {outputOpen && (
+          <div className="call-sheet-backdrop" onClick={() => setOutputOpen(false)}>
+            <div className="call-sheet" onClick={(e) => e.stopPropagation()}>
+              <div className="call-sheet-panel">
+                <h3>Play call sound through</h3>
+                {outputs.length > 1 ? (
+                  <div className="call-output-list" role="radiogroup" aria-label="Sound output">
+                    {outputs.map((d) => (
+                      <button
+                        key={d.deviceId}
+                        type="button"
+                        role="radio"
+                        aria-checked={activeOutput === d.deviceId}
+                        className={`call-output${activeOutput === d.deviceId ? ' active' : ''}`}
+                        onClick={() => pickOutput(d.deviceId)}
+                      >
+                        <SpeakerIcon />
+                        <span>{outputLabel(d)}</span>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <p>{OUTPUT_HELP[canPickOutput() ? 'single' : devicePlatform()]}</p>
+                )}
+              </div>
+              <button type="button" className="call-sheet-btn muted" onClick={() => setOutputOpen(false)}>Close</button>
             </div>
           </div>
         )}

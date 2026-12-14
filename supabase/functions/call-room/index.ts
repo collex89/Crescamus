@@ -34,6 +34,9 @@ const LIVEKIT_API_SECRET = Deno.env.get("LIVEKIT_API_SECRET") ?? "";
 const CALL_LIFETIME_MS = 24 * 60 * 60 * 1000; // a link stops working a day after the call was started
 const TOKEN_TTL_SECONDS = 6 * 60 * 60;
 const MAX_CALLS_PER_HOUR = 10;
+// LiveKit's free plan allows 100 people connected across all calls at once;
+// capping each call keeps one big call from crowding out everyone else.
+const MAX_PEOPLE_PER_CALL = 30;
 const CODE_PATTERN = /^[a-z0-9]{10}$/;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -229,6 +232,14 @@ Deno.serve(async (req) => {
     if (!roomIsOpen(room)) return json({ error: "This call has ended." }, 410);
     if (removed.includes(user.id)) return json({ error: "You were removed from this call." }, 403);
     if (await eitherBlocked(room.host_id, user.id)) return json({ error: "You can't join this call." }, 403);
+    // The host can always get into their own call, even a full one.
+    if (!isHost) {
+      const people = await listParticipants(room.code);
+      const alreadyIn = people.some((p) => p.identity === user.id); // rejoining after a dropped connection
+      if (!alreadyIn && people.length >= MAX_PEOPLE_PER_CALL) {
+        return json({ error: `This call is full. Up to ${MAX_PEOPLE_PER_CALL} people can be in a call at once.` }, 403);
+      }
+    }
 
     const { data: me } = await admin
       .from("profiles")
