@@ -18,7 +18,17 @@ import { createPortal } from 'react-dom';
 import { DisconnectReason, Room, RoomEvent, Track, VideoPresets } from 'livekit-client';
 import { BIBLE_BOOKS } from '../data/mockData';
 import { BIBLE_VERSIONS, loadBibleChapter } from '../lib/bible';
-import { callLink, callsAvailable, createCall, endCall, getCallInfo, joinCall, moderateCall } from '../lib/calls';
+import {
+  addToCalendar,
+  callLink,
+  callsAvailable,
+  createCall,
+  endCall,
+  getCallInfo,
+  joinCall,
+  listMeetings,
+  moderateCall,
+} from '../lib/calls';
 import './CallRoom.css';
 
 const READABLE_VERSIONS = BIBLE_VERSIONS.filter((v) => v.available);
@@ -82,6 +92,21 @@ const initials = (name) =>
 
 const timeLabel = (at) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
+// "Sunday, 21 December at 8:00 PM" in the viewer's own time zone.
+const whenLabel = (iso) =>
+  new Date(iso).toLocaleString([], { weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' });
+
+// <input type="datetime-local"> wants local "YYYY-MM-DDTHH:MM".
+const toLocalInput = (d) => {
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
+const nextHourLocal = () => {
+  const d = new Date(Date.now() + 60 * 60 * 1000);
+  d.setMinutes(0, 0, 0);
+  return toLocalInput(d);
+};
+
 function permissionMessage(err, device) {
   const name = err?.name || '';
   if (name === 'NotAllowedError' || name === 'SecurityError') {
@@ -133,9 +158,9 @@ function devicePlatform() {
 
 const OUTPUT_HELP = {
   android:
-    "Android doesn't let apps in the browser pick the speaker. Call sound plays through your phone's loudspeaker, and moves to headphones or a Bluetooth device as soon as one is connected. To switch, connect or disconnect it.",
+    "Android doesn't let apps in the browser pick the speaker. Sound plays through your phone's loudspeaker, and moves to headphones or a Bluetooth device as soon as one is connected. To switch, connect or disconnect it.",
   ios:
-    "iPhone doesn't let apps in the browser pick the speaker. Call sound moves to headphones or a Bluetooth device as soon as one is connected. To switch, connect or disconnect it.",
+    "iPhone doesn't let apps in the browser pick the speaker. Sound moves to headphones or a Bluetooth device as soon as one is connected. To switch, connect or disconnect it.",
   single: 'Only one sound output was found. Connect headphones, a Bluetooth device or a speaker, then tap the speaker button again.',
   other: "This browser doesn't let Crescamus choose where sound plays. It uses your device's current sound output, which you can change in your system's sound settings.",
 };
@@ -355,7 +380,7 @@ function CallChat({ open, messages, onSend, onClose }) {
       </div>
       <div className="call-chat-list" ref={listRef}>
         {messages.length === 0 ? (
-          <p className="call-chat-empty">Messages you send here are seen by everyone in the call, and disappear when the call ends.</p>
+          <p className="call-chat-empty">Messages you send here are seen by everyone in the meeting, and disappear when it ends.</p>
         ) : (
           messages.map((m) =>
             m.system ? (
@@ -442,7 +467,7 @@ function CallPeople({ open, people, myRole, onInvite, onAction, onClose }) {
                     </button>
                   )}
                   {(myRole === 'host' || role !== 'cohost') && (
-                    <button type="button" className="danger" onClick={() => onAction('remove', p)}>Remove from call</button>
+                    <button type="button" className="danger" onClick={() => onAction('remove', p)}>Remove from meeting</button>
                   )}
                 </div>
               )}
@@ -494,6 +519,13 @@ export default function CallRoom({ request, onClose }) {
   const [trayOpen, setTrayOpen] = useState(false);
   const [leaveOpen, setLeaveOpen] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(null);
+  const [mode, setMode] = useState('now'); // Host a meeting: 'now' | 'schedule'
+  const [schedWhen, setSchedWhen] = useState(nextHourLocal);
+  const [schedNote, setSchedNote] = useState('');
+  const [scheduled, setScheduled] = useState(null); // just-scheduled meeting, for the "done" screen
+  const [myMeetings, setMyMeetings] = useState([]);
+  const [cancelling, setCancelling] = useState(null);
+  const [busy, setBusy] = useState(false);
   const [outputOpen, setOutputOpen] = useState(false);
   const [outputs, setOutputs] = useState([]);
   const [activeOutput, setActiveOutput] = useState('default');
@@ -545,20 +577,47 @@ export default function CallRoom({ request, onClose }) {
     setTimeout(() => setFloating((list) => list.filter((f) => f.id !== id)), 3200);
   };
 
-  // Lobby: what is this call?
+  // Lobby: what is this meeting? A scheduled one that hasn't started yet is
+  // checked again every 15 seconds, so Join appears as soon as the host
+  // starts it.
   useEffect(() => {
-    if (isStart || !code) return;
+    if (isStart || !code) return undefined;
     if (!callsAvailable) {
-      setInfo({ title: 'Prayer call', host: { name: 'Someone' }, open: true });
-      return;
+      setInfo({ title: 'Meeting', host: { name: 'Someone' }, open: true, started: true });
+      return undefined;
     }
-    getCallInfo(code)
-      .then((data) => {
-        setInfo(data);
-        if (!data.open) setInfoError('This call has ended.');
-      })
-      .catch((e) => setInfoError(e.message));
+    let timer = null;
+    let cancelled = false;
+    const check = () => {
+      getCallInfo(code)
+        .then((data) => {
+          if (cancelled) return;
+          setInfo(data);
+          if (!data.open) setInfoError('This meeting has ended.');
+          else if (!data.started && !data.isHost) timer = setTimeout(check, 15000);
+        })
+        .catch((e) => {
+          if (!cancelled) setInfoError(e.message);
+        });
+    };
+    check();
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [code, isStart]);
+
+  // Host a meeting: the host's scheduled meetings, to start or share.
+  const refreshMeetings = () => {
+    if (!callsAvailable) return;
+    listMeetings()
+      .then((data) => setMyMeetings(data.meetings || []))
+      .catch(() => {});
+  };
+  useEffect(() => {
+    if (isStart && !request.inviteName) refreshMeetings();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Hide the page underneath while the call is open.
   useEffect(() => {
@@ -693,12 +752,12 @@ export default function CallRoom({ request, onClose }) {
         if (leavingRef.current) return;
         setEndedMessage(
           reason === DisconnectReason.ROOM_DELETED
-            ? 'The host ended the call.'
+            ? 'The host ended the meeting.'
             : reason === DisconnectReason.PARTICIPANT_REMOVED
-              ? 'You were removed from the call.'
+              ? 'You were removed from the meeting.'
               : reason === DisconnectReason.DUPLICATE_IDENTITY
-                ? 'You joined this call from another device.'
-                : 'You were disconnected from the call.',
+                ? 'You joined this meeting from another device.'
+                : 'You were disconnected from the meeting.',
         );
         setPhase('ended');
       });
@@ -749,19 +808,87 @@ export default function CallRoom({ request, onClose }) {
     bump();
   };
 
-  const join = async () => {
+  // Schedule for later: creates the meeting (and its link) without starting it.
+  const schedule = async () => {
+    setError('');
+    const when = new Date(schedWhen);
+    if (!schedWhen || Number.isNaN(when.getTime())) {
+      setError('Please pick a date and time.');
+      return;
+    }
+    if (when.getTime() < Date.now() - 60 * 1000) {
+      setError('Please pick a time in the future.');
+      return;
+    }
+    const meetingTitle = title.trim() || 'Meeting';
+    if (!callsAvailable) {
+      // Demo mode: keep it on this screen only.
+      const demo = { code: `demo${String(Date.now()).slice(-6)}`, title: meetingTitle, scheduledAt: when.toISOString(), description: schedNote.trim(), started: false };
+      setScheduled(demo);
+      setMyMeetings((list) => [...list, demo]);
+      return;
+    }
+    setBusy(true);
+    try {
+      const created = await createCall(meetingTitle, undefined, { scheduledAt: when.toISOString(), description: schedNote.trim() });
+      setScheduled({ code: created.code, title: created.title, scheduledAt: created.scheduledAt, description: schedNote.trim() });
+      refreshMeetings();
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const shareMeeting = async (meeting) => {
+    const url = callLink(meeting.code);
+    const when = meeting.scheduledAt ? ` on ${whenLabel(meeting.scheduledAt)}` : '';
+    const text = `Join "${meeting.title}" on Crescamus${when}`;
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: meeting.title, text, url });
+        return;
+      } catch (e) {
+        if (e?.name === 'AbortError') return;
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(`${text}: ${url}`);
+      flash('Meeting link copied. Paste it to anyone you want to invite.');
+    } catch {
+      flash(url);
+    }
+  };
+
+  const cancelMeeting = async (meeting) => {
+    if (cancelling !== meeting.code) {
+      setCancelling(meeting.code); // first tap asks "sure?"
+      return;
+    }
+    setCancelling(null);
+    try {
+      if (callsAvailable) await endCall(meeting.code);
+      setMyMeetings((list) => list.filter((m) => m.code !== meeting.code));
+      flash('Meeting cancelled.');
+    } catch (e) {
+      flash(e.message);
+    }
+  };
+
+  const join = async (startCode) => {
     setError('');
     setPhase('connecting');
     if (!callsAvailable) {
-      // Demo mode (no Supabase): show the call screen with stand-in people.
-      setCallTitle(title.trim() || info?.title || 'Prayer call');
+      // Demo mode (no Supabase): show the meeting screen with stand-in people.
+      setCallTitle(title.trim() || info?.title || 'Meeting');
       setPhase('live');
       return;
     }
     try {
-      let callCode = code;
+      let callCode = typeof startCode === 'string' ? startCode : code;
+      if (typeof startCode === 'string') setCode(startCode);
       if (!callCode) {
-        const created = await createCall(title.trim() || 'Prayer call', request.inviteUserId);
+        const created = await createCall(title.trim() || 'Meeting', request.inviteUserId);
         callCode = created.code;
         setCode(callCode);
         request.onCreated?.(callCode);
@@ -784,7 +911,7 @@ export default function CallRoom({ request, onClose }) {
       leavingRef.current = true;
       await r?.disconnect();
       leavingRef.current = false;
-      setError(e?.message || "Couldn't join the call. Please try again.");
+      setError(e?.message || "Couldn't join the meeting. Please try again.");
       setPhase('lobby');
     }
   };
@@ -806,14 +933,14 @@ export default function CallRoom({ request, onClose }) {
 
   const invite = async () => {
     if (!code) {
-      flash('Invites work once the call is live on Crescamus.');
+      flash('Invites work once the meeting is live on Crescamus.');
       return;
     }
     const url = callLink(code);
-    const text = `Join "${callTitle || 'Prayer call'}" on Crescamus`;
+    const text = `Join "${callTitle || 'Meeting'}" on Crescamus`;
     if (navigator.share) {
       try {
-        await navigator.share({ title: callTitle || 'Prayer call', text, url });
+        await navigator.share({ title: callTitle || 'Meeting', text, url });
         return;
       } catch (e) {
         if (e?.name === 'AbortError') return;
@@ -821,7 +948,7 @@ export default function CallRoom({ request, onClose }) {
     }
     try {
       await navigator.clipboard.writeText(url);
-      flash('Call link copied. Paste it to anyone you want to invite.');
+      flash('Meeting link copied. Paste it to anyone you want to invite.');
     } catch {
       flash(url);
     }
@@ -863,7 +990,7 @@ export default function CallRoom({ request, onClose }) {
       mute_all: 'Everyone is muted.',
       promote: `${name} is now a co-host.`,
       demote: `${name} is no longer a co-host.`,
-      remove: `${name} was removed from the call.`,
+      remove: `${name} was removed from the meeting.`,
     }[action];
 
     if (!callsAvailable) {
@@ -933,7 +1060,156 @@ export default function CallRoom({ request, onClose }) {
 
   let body;
   if (phase === 'lobby' || phase === 'connecting') {
-    const blocked = !isStart && (!!infoError || (!info && callsAvailable));
+    const hosting = isStart && !request.inviteName; // the "Host a meeting" screen
+    const connecting = phase === 'connecting';
+    const joinBox = (label) => (
+      <>
+        <div className="call-lobby-toggles">
+          <button type="button" className={`call-toggle${micOn ? ' on' : ''}`} onClick={() => setMicOn(!micOn)} aria-pressed={micOn}>
+            {micOn ? <MicIcon /> : <MicOffIcon />}
+            <span>{micOn ? 'Mic on' : 'Mic off'}</span>
+          </button>
+          <button type="button" className={`call-toggle${camOn ? ' on' : ''}`} onClick={() => setCamOn(!camOn)} aria-pressed={camOn}>
+            {camOn ? <CamIcon /> : <CamOffIcon />}
+            <span>{camOn ? 'Camera on' : 'Camera off'}</span>
+          </button>
+        </div>
+        <p className="call-lobby-note">Video uses much more mobile data than voice. You can turn your camera on or off at any time.</p>
+        {error && <div className="call-error">{error}</div>}
+        <button type="button" className="call-primary" disabled={connecting} onClick={() => join()}>
+          {connecting ? 'Connecting…' : label}
+        </button>
+      </>
+    );
+
+    let card;
+    if (scheduled) {
+      card = (
+        <>
+          <h2>Meeting scheduled</h2>
+          <p className="call-when">{whenLabel(scheduled.scheduledAt)}</p>
+          <p>
+            Share the invite so people can add &ldquo;{scheduled.title}&rdquo; to their calendar. You can start it any time
+            from Host a meeting, earlier or later than planned.
+          </p>
+          <div className="call-lobby-actions">
+            <button type="button" className="call-primary" onClick={() => shareMeeting(scheduled)}>Share invite</button>
+            <button type="button" className="call-secondary" onClick={() => addToCalendar(scheduled)}>Add to my calendar</button>
+            <button type="button" className="call-secondary" onClick={() => { setScheduled(null); setMode('now'); setTitle(''); setSchedNote(''); }}>
+              Done
+            </button>
+          </div>
+        </>
+      );
+    } else if (isStart) {
+      card = (
+        <>
+          <h2>{request.inviteName ? `Call ${request.inviteName}` : 'Host a meeting'}</h2>
+          <p>
+            {request.inviteName
+              ? `${request.inviteName} will get a notification and a chat message with a button to join.`
+              : 'Start or schedule a virtual prayer or meeting, with the Bible open inside it.'}
+          </p>
+          {hosting && (
+            <div className="call-segment" role="tablist">
+              <button type="button" role="tab" aria-selected={mode === 'now'} className={mode === 'now' ? 'on' : ''} onClick={() => { setMode('now'); setError(''); }}>
+                Start now
+              </button>
+              <button type="button" role="tab" aria-selected={mode === 'schedule'} className={mode === 'schedule' ? 'on' : ''} onClick={() => { setMode('schedule'); setError(''); }}>
+                Schedule
+              </button>
+            </div>
+          )}
+          <label className="call-field">
+            <span>Name your {request.inviteName ? 'call' : 'meeting'}</span>
+            <input value={title} maxLength={80} placeholder="e.g. Evening Rosary" onChange={(e) => setTitle(e.target.value)} />
+          </label>
+          {hosting && mode === 'schedule' ? (
+            <>
+              <label className="call-field">
+                <span>Date and time</span>
+                <input type="datetime-local" value={schedWhen} min={toLocalInput(new Date())} onChange={(e) => setSchedWhen(e.target.value)} />
+              </label>
+              <label className="call-field">
+                <span>Note for guests (optional)</span>
+                <textarea rows={2} maxLength={300} value={schedNote} placeholder="e.g. We'll pray the Sorrowful Mysteries" onChange={(e) => setSchedNote(e.target.value)} />
+              </label>
+              {error && <div className="call-error">{error}</div>}
+              <button type="button" className="call-primary" disabled={busy} onClick={schedule}>
+                {busy ? 'Scheduling…' : 'Schedule meeting'}
+              </button>
+            </>
+          ) : (
+            joinBox(request.inviteName ? 'Start call' : 'Start meeting')
+          )}
+
+          {hosting && myMeetings.length > 0 && (
+            <div className="call-meetings">
+              <h3>Your scheduled meetings</h3>
+              {myMeetings.map((m) => (
+                <div className="call-meeting" key={m.code}>
+                  <div className="call-meeting-info">
+                    <strong>{m.title}</strong>
+                    <span>{whenLabel(m.scheduledAt)}{m.started ? ' · started' : ''}</span>
+                  </div>
+                  <div className="call-meeting-actions">
+                    <button type="button" className="start" disabled={connecting} onClick={() => join(m.code)}>
+                      {m.started ? 'Rejoin' : 'Start'}
+                    </button>
+                    <button type="button" onClick={() => shareMeeting(m)}>Share</button>
+                    <button type="button" onClick={() => addToCalendar(m)}>Calendar</button>
+                    <button type="button" className="danger" onClick={() => cancelMeeting(m)}>
+                      {cancelling === m.code ? 'Tap to confirm' : 'Cancel'}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </>
+      );
+    } else if (infoError) {
+      card = (
+        <>
+          <h2>Can't join</h2>
+          <p>{infoError}</p>
+          <button type="button" className="call-primary" onClick={onClose}>Close</button>
+        </>
+      );
+    } else if (!info) {
+      card = <p>Loading the meeting…</p>;
+    } else {
+      const notStarted = info.started === false;
+      card = (
+        <>
+          <h2>{info.title}</h2>
+          <p>
+            {info.isHost
+              ? notStarted
+                ? 'You scheduled this meeting. Start it whenever you are ready.'
+                : 'You are hosting this meeting.'
+              : `${info.host?.name || 'Someone'} invited you to join.`}
+          </p>
+          {info.scheduledAt && <p className="call-when">{whenLabel(info.scheduledAt)}</p>}
+          {info.description && <p className="call-desc">{info.description}</p>}
+          {notStarted && !info.isHost ? (
+            <>
+              <div className="call-waiting-note">
+                The host hasn&rsquo;t started this meeting yet. Keep this screen open and the Join button will appear as soon as they do.
+              </div>
+              {info.scheduledAt && (
+                <button type="button" className="call-secondary" onClick={() => addToCalendar({ code, title: info.title, scheduledAt: info.scheduledAt, description: info.description })}>
+                  Add to my calendar
+                </button>
+              )}
+            </>
+          ) : (
+            joinBox(info.isHost && notStarted ? 'Start meeting' : 'Join meeting')
+          )}
+        </>
+      );
+    }
+
     body = (
       <div className="call-lobby">
         <button type="button" className="call-icon-btn call-lobby-close" onClick={onClose} aria-label="Close">
@@ -941,55 +1217,7 @@ export default function CallRoom({ request, onClose }) {
         </button>
         <div className="call-lobby-card">
           <div className="call-lobby-badge"><BookIcon /></div>
-          {isStart ? (
-            <>
-              <h2>{request.inviteName ? `Call ${request.inviteName}` : 'Start a call'}</h2>
-              <p>
-                {request.inviteName
-                  ? `${request.inviteName} will get a notification and a chat message with a button to join.`
-                  : 'Pray, read and talk together, with the Bible open inside the call.'}
-              </p>
-              <label className="call-field">
-                <span>Name your call</span>
-                <input value={title} maxLength={80} placeholder="Prayer call" onChange={(e) => setTitle(e.target.value)} />
-              </label>
-            </>
-          ) : infoError ? (
-            <>
-              <h2>Can't join</h2>
-              <p>{infoError}</p>
-            </>
-          ) : !info ? (
-            <p>Loading the call…</p>
-          ) : (
-            <>
-              <h2>{info.title}</h2>
-              <p>{info.isHost ? 'You started this call.' : `${info.host?.name || 'Someone'} invited you to join.`}</p>
-            </>
-          )}
-
-          {!blocked && (
-            <>
-              <div className="call-lobby-toggles">
-                <button type="button" className={`call-toggle${micOn ? ' on' : ''}`} onClick={() => setMicOn(!micOn)} aria-pressed={micOn}>
-                  {micOn ? <MicIcon /> : <MicOffIcon />}
-                  <span>{micOn ? 'Mic on' : 'Mic off'}</span>
-                </button>
-                <button type="button" className={`call-toggle${camOn ? ' on' : ''}`} onClick={() => setCamOn(!camOn)} aria-pressed={camOn}>
-                  {camOn ? <CamIcon /> : <CamOffIcon />}
-                  <span>{camOn ? 'Camera on' : 'Camera off'}</span>
-                </button>
-              </div>
-              <p className="call-lobby-note">Video uses much more mobile data than voice. You can turn your camera on or off at any time.</p>
-              {error && <div className="call-error">{error}</div>}
-              <button type="button" className="call-primary" disabled={phase === 'connecting'} onClick={join}>
-                {phase === 'connecting' ? 'Connecting…' : isStart ? 'Start call' : 'Join call'}
-              </button>
-            </>
-          )}
-          {blocked && infoError && (
-            <button type="button" className="call-primary" onClick={onClose}>Close</button>
-          )}
+          {card}
         </div>
       </div>
     );
@@ -997,7 +1225,7 @@ export default function CallRoom({ request, onClose }) {
     body = (
       <div className="call-lobby">
         <div className="call-lobby-card">
-          <h2>Call ended</h2>
+          <h2>Meeting ended</h2>
           <p>{endedMessage}</p>
           <button type="button" className="call-primary" onClick={onClose}>Close</button>
         </div>
@@ -1022,7 +1250,7 @@ export default function CallRoom({ request, onClose }) {
       <div className="call-live">
         <header className="call-top">
           <div className="call-top-title">
-            <strong>{callTitle || 'Prayer call'}</strong>
+            <strong>{callTitle || 'Meeting'}</strong>
             <span>{people.length} {people.length === 1 ? 'person' : 'people'}</span>
           </div>
           <div className="call-top-actions">
@@ -1056,7 +1284,7 @@ export default function CallRoom({ request, onClose }) {
               <div className="call-waiting">
                 <p>Waiting for others to join.</p>
                 <button type="button" className="call-pill" onClick={invite}>
-                  <InviteIcon size={18} /> Share the call link
+                  <InviteIcon size={18} /> Share the meeting link
                 </button>
               </div>
             )}
@@ -1108,7 +1336,7 @@ export default function CallRoom({ request, onClose }) {
           <button type="button" className={`call-ctl${panel === 'bible' ? ' active' : ''}`} onClick={() => togglePanel('bible')} aria-label={panel === 'bible' ? 'Hide Bible' : 'Open Bible'}>
             <BookIcon />
           </button>
-          <button type="button" className="call-ctl hangup" onClick={() => (myRole === 'host' ? setLeaveOpen(true) : leave(false))} aria-label="Leave call">
+          <button type="button" className="call-ctl hangup" onClick={() => (myRole === 'host' ? setLeaveOpen(true) : leave(false))} aria-label="Leave meeting">
             <HangUpIcon />
           </button>
         </nav>
@@ -1116,8 +1344,8 @@ export default function CallRoom({ request, onClose }) {
         {leaveOpen && (
           <div className="call-sheet-backdrop" onClick={() => setLeaveOpen(false)}>
             <div className="call-sheet" onClick={(e) => e.stopPropagation()}>
-              <button type="button" className="call-sheet-btn danger" onClick={() => leave(true)}>End call for everyone</button>
-              <button type="button" className="call-sheet-btn" onClick={() => leave(false)}>Leave, keep the call going</button>
+              <button type="button" className="call-sheet-btn danger" onClick={() => leave(true)}>End meeting for everyone</button>
+              <button type="button" className="call-sheet-btn" onClick={() => leave(false)}>Leave, keep the meeting going</button>
               <button type="button" className="call-sheet-btn muted" onClick={() => setLeaveOpen(false)}>Cancel</button>
             </div>
           </div>
@@ -1127,7 +1355,7 @@ export default function CallRoom({ request, onClose }) {
           <div className="call-sheet-backdrop" onClick={() => setOutputOpen(false)}>
             <div className="call-sheet" onClick={(e) => e.stopPropagation()}>
               <div className="call-sheet-panel">
-                <h3>Play call sound through</h3>
+                <h3>Play sound through</h3>
                 {outputs.length > 1 ? (
                   <div className="call-output-list" role="radiogroup" aria-label="Sound output">
                     {outputs.map((d) => (
@@ -1157,7 +1385,7 @@ export default function CallRoom({ request, onClose }) {
           <div className="call-sheet-backdrop" onClick={() => setConfirmRemove(null)}>
             <div className="call-sheet" onClick={(e) => e.stopPropagation()}>
               <p className="call-sheet-text">
-                Remove {confirmRemove.name || 'this person'} from the call? They won't be able to rejoin it.
+                Remove {confirmRemove.name || 'this person'} from the meeting? They won't be able to rejoin it.
               </p>
               <button type="button" className="call-sheet-btn danger" onClick={() => moderate('remove', confirmRemove)}>Remove</button>
               <button type="button" className="call-sheet-btn muted" onClick={() => setConfirmRemove(null)}>Cancel</button>
@@ -1169,7 +1397,7 @@ export default function CallRoom({ request, onClose }) {
   }
 
   return createPortal(
-    <div className="call-overlay" role="dialog" aria-modal="true" aria-label="Call">
+    <div className="call-overlay" role="dialog" aria-modal="true" aria-label="Meeting">
       {body}
       {toast && <div className="call-toast" role="status">{toast}</div>}
       <div ref={audioBoxRef} hidden />

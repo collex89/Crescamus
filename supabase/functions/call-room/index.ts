@@ -135,7 +135,7 @@ async function pushCallInvite(recipientId: string, callerName: string, code: str
     .eq("user_id", recipientId);
   const payload = JSON.stringify({
     title: `${callerName} is calling you`,
-    body: title && title !== "Prayer call" && !title.startsWith("Call with ") ? `${title}. Tap to join.` : "Tap to join the call.",
+    body: title && title !== "Prayer call" && title !== "Meeting" && !title.startsWith("Call with ") ? `${title}. Tap to join.` : "Tap to join the call.",
     tag: `call-${code}`,
     url: `/call/${code}`,
     call: true,
@@ -169,8 +169,15 @@ type CallRow = {
   ended_at: string | null;
   cohost_ids?: string[]; // added in migration 031
   removed_ids?: string[]; // added in migration 031
+  scheduled_at?: string | null; // added in migration 032
+  started_at?: string | null; // added in migration 032
+  description?: string; // added in migration 032
   host?: { full_name?: string; username?: string; avatar_url?: string } | null;
 };
+
+// A meeting started on the spot is live from the moment it's created; a
+// scheduled one only once the host presses Start (whenever they like).
+const hasStarted = (room: CallRow) => !room.scheduled_at || !!room.started_at;
 
 async function loadRoom(code: unknown): Promise<CallRow | null> {
   if (typeof code !== "string" || !CODE_PATTERN.test(code)) return null;
@@ -184,8 +191,11 @@ async function loadRoom(code: unknown): Promise<CallRow | null> {
   return data as CallRow | null;
 }
 
+// A link stays usable for a day after the meeting started (or, if it hasn't
+// yet, after the time it was scheduled for), until the host ends it.
 function roomIsOpen(room: CallRow) {
-  return !room.ended_at && Date.now() - new Date(room.created_at).getTime() < CALL_LIFETIME_MS;
+  const anchor = room.started_at || room.scheduled_at || room.created_at;
+  return !room.ended_at && Date.now() - new Date(anchor).getTime() < CALL_LIFETIME_MS;
 }
 
 async function updateLists(room: CallRow, patch: { cohost_ids?: string[]; removed_ids?: string[] }) {
@@ -217,22 +227,54 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
   if (!LIVEKIT_URL || !LIVEKIT_API_KEY || !LIVEKIT_API_SECRET) {
-    return json({ error: "Calls aren't set up yet." }, 503);
+    return json({ error: "Meetings aren't set up yet." }, 503);
   }
 
   const authHeader = req.headers.get("Authorization");
-  if (!authHeader) return json({ error: "Please sign in to use calls." }, 401);
+  if (!authHeader) return json({ error: "Please sign in to use meetings." }, 401);
   const userClient = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, {
     global: { headers: { Authorization: authHeader } },
   });
   const { data: { user } } = await userClient.auth.getUser();
-  if (!user) return json({ error: "Please sign in to use calls." }, 401);
+  if (!user) return json({ error: "Please sign in to use meetings." }, 401);
 
-  let body: { action?: string; code?: string; title?: string; target?: string; invite?: string };
+  let body: {
+    action?: string;
+    code?: string;
+    title?: string;
+    target?: string;
+    invite?: string;
+    scheduled_at?: string;
+    description?: string;
+  };
   try {
     body = await req.json();
   } catch {
     return json({ error: "Invalid request" }, 400);
+  }
+
+  // The host's scheduled meetings that haven't been held and ended yet.
+  if (body.action === "list") {
+    const since = new Date(Date.now() - CALL_LIFETIME_MS).toISOString();
+    const { data, error } = await admin
+      .from("call_rooms")
+      .select("code, title, description, scheduled_at, started_at")
+      .eq("host_id", user.id)
+      .is("ended_at", null)
+      .not("scheduled_at", "is", null)
+      .gte("scheduled_at", since)
+      .order("scheduled_at", { ascending: true })
+      .limit(20);
+    if (error) return json({ meetings: [] }); // before migration 032
+    return json({
+      meetings: (data ?? []).map((m) => ({
+        code: m.code,
+        title: m.title,
+        description: m.description ?? "",
+        scheduledAt: m.scheduled_at,
+        started: !!m.started_at,
+      })),
+    });
   }
 
   if (body.action === "create") {
@@ -243,46 +285,78 @@ Deno.serve(async (req) => {
       .eq("host_id", user.id)
       .gte("created_at", since);
     if ((count ?? 0) >= MAX_CALLS_PER_HOUR) {
-      return json({ error: "You've started a lot of calls in the last hour. Please try again a little later." }, 429);
+      return json({ error: "You've created a lot of meetings in the last hour. Please try again a little later." }, 429);
     }
-    const title = (typeof body.title === "string" ? body.title.trim() : "").slice(0, 80) || "Prayer call";
+    const title = (typeof body.title === "string" ? body.title.trim() : "").slice(0, 80) || "Meeting";
+    const description = (typeof body.description === "string" ? body.description.trim() : "").slice(0, 300);
+
+    let scheduledAt: string | null = null;
+    if (body.scheduled_at) {
+      const when = Date.parse(body.scheduled_at);
+      if (Number.isNaN(when)) return json({ error: "Please pick a valid date and time." }, 400);
+      if (when < Date.now() - 60 * 1000) return json({ error: "Please pick a time in the future." }, 400);
+      if (when > Date.now() + 90 * 24 * 60 * 60 * 1000) {
+        return json({ error: "Meetings can be scheduled up to 90 days ahead." }, 400);
+      }
+      scheduledAt = new Date(when).toISOString();
+    }
+
     for (let attempt = 0; attempt < 3; attempt++) {
       const code = newCode();
-      const { error } = await admin.from("call_rooms").insert({ code, title, host_id: user.id });
+      const row: Record<string, unknown> = { code, title, host_id: user.id };
+      if (scheduledAt) row.scheduled_at = scheduledAt;
+      if (description) row.description = description;
+      const { error } = await admin.from("call_rooms").insert(row);
       if (!error) {
         const invite = body.invite ?? "";
-        if (UUID_PATTERN.test(invite) && invite !== user.id && !(await eitherBlocked(user.id, invite))) {
+        if (!scheduledAt && UUID_PATTERN.test(invite) && invite !== user.id && !(await eitherBlocked(user.id, invite))) {
           const { data: me } = await admin.from("profiles").select("full_name, username").eq("id", user.id).maybeSingle();
           await pushCallInvite(invite, me?.full_name || me?.username || "Someone", code, title);
         }
-        return json({ code, title });
+        return json({ code, title, scheduledAt });
+      }
+      if (String(error.message).includes("scheduled_at") || String(error.message).includes("description")) {
+        return json({ error: "Scheduling needs one more database update (migration 032)." }, 500);
       }
       if (!String(error.message).includes("duplicate")) return json({ error: error.message }, 500);
     }
-    return json({ error: "Could not start the call. Please try again." }, 500);
+    return json({ error: "Could not create the meeting. Please try again." }, 500);
   }
 
   const room = await loadRoom(body.code);
-  if (!room) return json({ error: "This call link isn't valid." }, 404);
+  if (!room) return json({ error: "This meeting link isn't valid." }, 404);
   const cohosts = room.cohost_ids ?? [];
   const removed = room.removed_ids ?? [];
   const isHost = room.host_id === user.id;
   const isCohost = !isHost && cohosts.includes(user.id);
 
   if (body.action === "info") {
-    return json({ title: room.title, host: hostSummary(room), isHost, open: roomIsOpen(room) });
+    return json({
+      title: room.title,
+      host: hostSummary(room),
+      isHost,
+      open: roomIsOpen(room),
+      started: hasStarted(room),
+      scheduledAt: room.scheduled_at ?? null,
+      description: room.description ?? "",
+    });
   }
 
   if (body.action === "join") {
-    if (!roomIsOpen(room)) return json({ error: "This call has ended." }, 410);
-    if (removed.includes(user.id)) return json({ error: "You were removed from this call." }, 403);
-    if (await eitherBlocked(room.host_id, user.id)) return json({ error: "You can't join this call." }, 403);
-    // The host can always get into their own call, even a full one.
+    if (!roomIsOpen(room)) return json({ error: "This meeting has ended." }, 410);
+    if (removed.includes(user.id)) return json({ error: "You were removed from this meeting." }, 403);
+    if (await eitherBlocked(room.host_id, user.id)) return json({ error: "You can't join this meeting." }, 403);
+    if (!hasStarted(room)) {
+      if (!isHost) return json({ error: "The host hasn't started this meeting yet.", notStarted: true }, 409);
+      // The host can start a scheduled meeting whenever they like.
+      await admin.from("call_rooms").update({ started_at: new Date().toISOString() }).eq("id", room.id);
+    }
+    // The host can always get into their own meeting, even a full one.
     if (!isHost) {
       const people = await listParticipants(room.code);
       const alreadyIn = people.some((p) => p.identity === user.id); // rejoining after a dropped connection
       if (!alreadyIn && people.length >= MAX_PEOPLE_PER_CALL) {
-        return json({ error: `This call is full. Up to ${MAX_PEOPLE_PER_CALL} people can be in a call at once.` }, 403);
+        return json({ error: `This meeting is full. Up to ${MAX_PEOPLE_PER_CALL} people can be in a meeting at once.` }, 403);
       }
     }
 
@@ -307,7 +381,7 @@ Deno.serve(async (req) => {
   }
 
   if (body.action === "end") {
-    if (!isHost) return json({ error: "Only the person who started the call can end it for everyone." }, 403);
+    if (!isHost) return json({ error: "Only the host can end the meeting for everyone." }, 403);
     await admin.from("call_rooms").update({ ended_at: new Date().toISOString() }).eq("id", room.id);
     await roomService("DeleteRoom", room.code, {}).catch(() => {}); // may already be gone
     return json({ ended: true });
@@ -318,7 +392,7 @@ Deno.serve(async (req) => {
     return json({ error: "Unknown action" }, 400);
   }
   if (!isHost && !isCohost) return json({ error: "Only the host or a co-host can do that." }, 403);
-  if (!roomIsOpen(room)) return json({ error: "This call has ended." }, 410);
+  if (!roomIsOpen(room)) return json({ error: "This meeting has ended." }, 410);
 
   try {
     if (body.action === "mute_all") {

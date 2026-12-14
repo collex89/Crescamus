@@ -644,7 +644,7 @@ export default function App() {
 
   // Main UI Navigation States
   const [activeTab, setActiveTab] = useState('home'); // 'home' | 'bible' | 'prayers' | 'audio' | 'profile'
-  // Whether the Home "Pray together" banner has been tapped (hides its "New" label).
+  // Whether the Home "Host a meeting" entry points have been tapped (hides its "New" label).
   const [callsSeen, setCallsSeen] = useState(() => {
     try { return localStorage.getItem('crescamus-calls-seen') === '1'; } catch { return false; }
   });
@@ -6337,7 +6337,7 @@ export default function App() {
                         </div>
                         {!callsSeen && <span className="story-new-dot">New</span>}
                       </div>
-                      <span className="story-title story-title-wide">Pray Together</span>
+                      <span className="story-title story-title-wide">Host Meeting</span>
                     </div>
                   </div>
 
@@ -6385,7 +6385,7 @@ export default function App() {
                     );
                   })()}
 
-                  {/* Pray together (calls): first banner on Home, with a "New"
+                  {/* Host a meeting (calls): first banner on Home, with a "New"
                       label until it's tapped once. People weren't finding the
                       feature on the Prayers tab alone. */}
                   <div className="card pray-together-banner" onClick={() => {
@@ -6395,10 +6395,10 @@ export default function App() {
                   }}>
                     <div>
                       <h4>
-                        Pray together
+                        Host a meeting
                         {!callsSeen && <span className="new-pill">New</span>}
                       </h4>
-                      <p>Voice and video calls with the Bible built in.</p>
+                      <p>Start or schedule a virtual prayer or meeting.</p>
                     </div>
                     <span className="pray-together-banner-icon"><Icons.Phone size={20} /></span>
                   </div>
@@ -6720,11 +6720,11 @@ export default function App() {
                   {/* Voice/video calls with the Bible built in (CallHost). */}
                   <div className="pray-together-card">
                     <div className="pray-together-text">
-                      <h4>Pray together</h4>
-                      <p>Start a voice or video call with the Bible open inside it. Share a passage and it opens on everyone's screen.</p>
+                      <h4>Host a meeting</h4>
+                      <p>Start or schedule a virtual prayer or meeting, with the Bible open inside it. Share a passage and it opens on everyone's screen.</p>
                     </div>
                     <button type="button" className="pray-together-btn" onClick={() => openCall({ start: true })}>
-                      Start a call
+                      Start or schedule
                     </button>
                   </div>
 

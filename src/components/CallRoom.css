@@ -883,3 +883,141 @@
   background: rgba(233, 196, 106, 0.12);
   color: #f5dc9a !important;
 }
+
+/* ---- Host a meeting / scheduling ---- */
+
+/* Centre the lobby card, but let a tall one (scheduled meetings list)
+   scroll from the top instead of being cut off. */
+.call-lobby { align-items: flex-start; }
+.call-lobby-card { margin: auto 0; padding: 24px 0; }
+
+.call-segment {
+  display: flex;
+  padding: 4px;
+  margin-bottom: 18px;
+  border-radius: 999px;
+  background: #141b29;
+  border: 1px solid #2a3447;
+}
+.call-segment button {
+  flex: 1;
+  border: none;
+  border-radius: 999px;
+  padding: 10px 12px;
+  background: transparent;
+  color: #aab3c2 !important;
+  font-size: 15px;
+  font-weight: 700;
+}
+.call-segment button.on {
+  background: #e9c46a;
+  color: #1b2330 !important;
+}
+
+.call-field textarea {
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  font-size: 16px;
+  color: #fff;
+  background: #1a2233;
+  border: 1px solid #2a3447;
+  border-radius: 12px;
+  padding: 12px 14px;
+  resize: vertical;
+}
+.call-field textarea:focus { outline: 2px solid #e9c46a; outline-offset: 1px; }
+.call-field input[type="datetime-local"] { color-scheme: dark; min-height: 48px; }
+
+.call-secondary {
+  width: 100%;
+  border: 1px solid #2a3447;
+  border-radius: 999px;
+  padding: 13px 20px;
+  font-size: 15px;
+  font-weight: 700;
+  background: #141b29;
+}
+.call-lobby-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.call-lobby-card p.call-when {
+  margin: -8px 0 14px;
+  color: #e9c46a;
+  font-weight: 700;
+}
+.call-lobby-card p.call-desc {
+  margin: -6px 0 18px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: #141b29;
+  color: #c9d0dc;
+  font-size: 14px;
+  white-space: pre-wrap;
+  text-align: left;
+}
+.call-waiting-note {
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(233, 196, 106, 0.1);
+  border: 1px solid rgba(233, 196, 106, 0.3);
+  color: #f5dc9a;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.call-meetings {
+  margin-top: 28px;
+  text-align: left;
+}
+.call-meetings h3 {
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: #8f99aa;
+}
+.call-meeting {
+  padding: 12px 14px;
+  margin-bottom: 8px;
+  border-radius: 14px;
+  background: #141b29;
+  border: 1px solid #2a3447;
+}
+.call-meeting-info strong {
+  display: block;
+  color: #fff;
+  font-size: 15px;
+}
+.call-meeting-info span {
+  display: block;
+  margin-top: 2px;
+  font-size: 13px;
+  color: #e9c46a;
+}
+.call-meeting-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+.call-meeting-actions button {
+  border: 1px solid #2a3447;
+  border-radius: 999px;
+  padding: 7px 12px;
+  background: #1a2233;
+  font-size: 13px;
+  font-weight: 600;
+}
+.call-meeting-actions button.start {
+  background: #e9c46a;
+  border-color: #e9c46a;
+  color: #1b2330 !important;
+}
+.call-meeting-actions button.danger { color: #ffb4b4 !important; }
+.call-meeting-actions button:disabled { opacity: 0.5; }
