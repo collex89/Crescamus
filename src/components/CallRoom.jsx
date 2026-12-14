@@ -1,22 +1,46 @@
-// The call screen: a lobby, then the live call with the Bible built in.
-// Loaded lazily (see CallHost), so livekit-client only downloads for people
-// who actually start or join a call.
+// The call screen: a lobby, then the live call with the Bible, chat,
+// reactions and host controls built in. Loaded lazily (see CallHost), so
+// livekit-client only downloads for people who start or join a call.
 //
-// Sharing a passage: whoever taps "Share with everyone" sends a small data
-// message over the call; every other phone opens its Bible panel to that
-// passage with the verse highlighted. Whoever shared last re-sends it to
-// anyone who joins afterwards, so late arrivals land on the same page.
+// Everything that isn't audio/video travels as small LiveKit data messages,
+// one topic each:
+//   bible      -- "Share with everyone": opens the same passage on every
+//                 phone. Whoever shared last re-sends it to anyone who joins
+//                 afterwards, so late arrivals land on the same page.
+//   chat       -- in-call messages (not stored; gone when the call ends)
+//   reaction   -- the floating 🙏 ❤️ 👏 etc.
+//   moderation -- "Collins muted you" notices. The muting itself is done by
+//                 the call-room function, which checks who is host/co-host;
+//                 these messages only explain what happened.
 
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { DisconnectReason, Room, RoomEvent, Track, VideoPresets } from 'livekit-client';
 import { BIBLE_BOOKS } from '../data/mockData';
 import { BIBLE_VERSIONS, loadBibleChapter } from '../lib/bible';
-import { callLink, callsAvailable, createCall, endCall, getCallInfo, joinCall } from '../lib/calls';
+import { callLink, callsAvailable, createCall, endCall, getCallInfo, joinCall, moderateCall } from '../lib/calls';
 import './CallRoom.css';
 
 const READABLE_VERSIONS = BIBLE_VERSIONS.filter((v) => v.available);
 const BOOK_BY_ID = Object.fromEntries(BIBLE_BOOKS.map((b) => [b.id, b]));
+const REACTIONS = ['🙏', '❤️', '👏', '🙌', '😊', 'Amen'];
+const MAX_CHAT_LENGTH = 500;
+const MAX_CHAT_MESSAGES = 200;
+
+// 720p from the camera; simulcast also sends 180p and 360p copies, and each
+// viewer only downloads the size its screen actually shows (adaptiveStream),
+// so small tiles and weak connections don't pay for full quality.
+const CAMERA_RESOLUTION = VideoPresets.h720.resolution;
+const ROOM_OPTIONS = {
+  adaptiveStream: true,
+  dynacast: true,
+  videoCaptureDefaults: { resolution: CAMERA_RESOLUTION },
+  publishDefaults: {
+    simulcast: true,
+    videoSimulcastLayers: [VideoPresets.h180, VideoPresets.h360],
+    videoEncoding: VideoPresets.h720.encoding,
+  },
+};
 
 const passageLabel = (p) => {
   const book = BOOK_BY_ID[p.book];
@@ -42,6 +66,11 @@ function parseMeta(metadata) {
   }
 }
 
+const roleOf = (p) => {
+  const meta = parseMeta(p?.metadata);
+  return meta.host ? 'host' : meta.cohost ? 'cohost' : null;
+};
+
 const initials = (name) =>
   (name || '?')
     .split(/\s+/)
@@ -49,6 +78,8 @@ const initials = (name) =>
     .slice(0, 2)
     .map((w) => w[0].toUpperCase())
     .join('');
+
+const timeLabel = (at) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
 function permissionMessage(err, device) {
   const name = err?.name || '';
@@ -75,17 +106,33 @@ const MicIcon = () => svg(<><rect x="9" y="2" width="6" height="12" rx="3" /><pa
 const MicOffIcon = ({ size }) => svg(<><path d="M15 9.3V5a3 3 0 0 0-5.7-1.3M9 9v2a3 3 0 0 0 4.9 2.3M19 10a7 7 0 0 1-1.1 3.8M5 10a7 7 0 0 0 11.4 5.4M12 17v4M8 21h8M3 3l18 18" /></>, size);
 const CamIcon = () => svg(<><rect x="2" y="6" width="14" height="12" rx="2" /><path d="M16 10l6-3v10l-6-3z" /></>);
 const CamOffIcon = () => svg(<><path d="M16 16v1a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h2m5 0h5a1 1 0 0 1 1 1v3.3l1 1 5-3v8.4M3 3l18 18" /></>);
-const FlipIcon = () => svg(<><path d="M20 7h-3l-2-3H9L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2z" /><path d="M9.5 12.5a2.5 2.5 0 0 1 4.3-1.8M14.5 13.5a2.5 2.5 0 0 1-4.3 1.8M14 9.5v1.5h-1.5M10 16.5V15h1.5" /></>);
+const FlipIcon = () => svg(<><path d="M20 7h-3l-2-3H9L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2z" /><path d="M9.5 12.5a2.5 2.5 0 0 1 4.3-1.8M14.5 13.5a2.5 2.5 0 0 1-4.3 1.8M14 9.5v1.5h-1.5M10 16.5V15h1.5" /></>, 18);
 const BookIcon = () => svg(<><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z" /><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5M12 6v6M9 9h6" /></>);
+const ChatIcon = () => svg(<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.6A8 8 0 1 1 21 12z" />);
+const SmileIcon = () => svg(<><circle cx="12" cy="12" r="9" /><path d="M8.5 14.5a4 4 0 0 0 7 0M9 9.5h.01M15 9.5h.01" /></>);
+const PeopleIcon = ({ size }) => svg(<><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6.5 6.5 0 0 1 3.5 6" /></>, size);
 const HangUpIcon = () => svg(<path d="M3.6 14.6c-.5-.5-.5-1.3 0-1.8 4.6-4.4 12.2-4.4 16.8 0 .5.5.5 1.3 0 1.8l-1.6 1.6c-.4.4-1.1.5-1.6.1l-2-1.5a1.2 1.2 0 0 1-.5-1v-1.6a10 10 0 0 0-5.4 0v1.6c0 .4-.2.8-.5 1l-2 1.5c-.5.4-1.2.3-1.6-.1z" fill="currentColor" stroke="none" />, 26);
 const InviteIcon = ({ size }) => svg(<><circle cx="9" cy="8" r="4" /><path d="M2 21a7 7 0 0 1 14 0M19 8v6M16 11h6" /></>, size);
 const CloseIcon = () => svg(<path d="M18 6L6 18M6 6l12 12" />);
+const SendIcon = () => svg(<path d="M22 2L11 13M22 2l-7 20-4-9-9-4z" />, 20);
 const ChevronLeft = () => svg(<path d="M15 18l-6-6 6-6" />, 20);
 const ChevronRight = () => svg(<path d="M9 18l6-6-6-6" />, 20);
 
-// ---- participant tile -----------------------------------------------------
+function Avatar({ participant, size = 'md' }) {
+  const meta = parseMeta(participant.metadata);
+  return (
+    <div className={`call-avatar call-avatar-${size}`}>
+      {meta.avatar ? <img src={meta.avatar} alt="" /> : <span>{initials(participant.name || 'You')}</span>}
+    </div>
+  );
+}
 
-function ParticipantTile({ participant, mirrored }) {
+const RoleBadge = ({ role }) =>
+  role ? <span className={`call-role call-role-${role}`}>{role === 'host' ? 'Host' : 'Co-host'}</span> : null;
+
+// ---- participant tile -------------------------------------------------------
+
+function ParticipantTile({ participant, mirrored, onFlip }) {
   const videoRef = useRef(null);
   const pub = participant.getTrackPublication?.(Track.Source.Camera);
   const track = pub && !pub.isMuted ? pub.track : null;
@@ -99,7 +146,6 @@ function ParticipantTile({ participant, mirrored }) {
     };
   }, [track]);
 
-  const meta = parseMeta(participant.metadata);
   const name = participant.isLocal ? 'You' : participant.name || 'Guest';
 
   return (
@@ -107,14 +153,17 @@ function ParticipantTile({ participant, mirrored }) {
       {track ? (
         <video ref={videoRef} autoPlay playsInline muted className={mirrored ? 'mirrored' : ''} />
       ) : (
-        <div className="call-tile-avatar">
-          {meta.avatar ? <img src={meta.avatar} alt="" /> : <span>{initials(participant.isLocal ? meta.name || participant.name || 'You' : name)}</span>}
-        </div>
+        <Avatar participant={participant} size="lg" />
+      )}
+      {onFlip && track && (
+        <button type="button" className="call-tile-flip" onClick={onFlip} aria-label="Switch camera">
+          <FlipIcon />
+        </button>
       )}
       <div className="call-tile-name">
         {!participant.isMicrophoneEnabled && <MicOffIcon size={14} />}
         <span>{name}</span>
-        {meta.host && <span className="call-tile-host">Host</span>}
+        <RoleBadge role={roleOf(participant)} />
       </div>
     </div>
   );
@@ -180,8 +229,8 @@ function CallBible({ open, shared, onShare, onClose }) {
   const current = { book: bookId, chapter, verse: selected, version };
 
   return (
-    <aside className="call-bible" hidden={!open} aria-label="Bible">
-      <div className="call-bible-head">
+    <aside className="call-panel call-bible" hidden={!open} aria-label="Bible">
+      <div className="call-panel-head">
         <strong>Bible</strong>
         <select value={version} onChange={(e) => setVersion(e.target.value)} aria-label="Translation">
           {READABLE_VERSIONS.map((v) => (
@@ -237,7 +286,7 @@ function CallBible({ open, shared, onShare, onClose }) {
         )}
       </div>
 
-      <div className="call-bible-foot">
+      <div className="call-panel-foot">
         <button type="button" className="call-share-btn" onClick={() => onShare(current)}>
           Share {passageLabel(current)} with everyone
         </button>
@@ -246,6 +295,153 @@ function CallBible({ open, shared, onShare, onClose }) {
     </aside>
   );
 }
+
+// ---- chat panel -------------------------------------------------------------
+
+function CallChat({ open, messages, onSend, onClose }) {
+  const [draft, setDraft] = useState('');
+  const listRef = useRef(null);
+
+  useEffect(() => {
+    const list = listRef.current;
+    if (open && list) list.scrollTop = list.scrollHeight;
+  }, [messages, open]);
+
+  const send = (e) => {
+    e.preventDefault();
+    const text = draft.trim();
+    if (!text) return;
+    onSend(text);
+    setDraft('');
+  };
+
+  return (
+    <aside className="call-panel call-chat" hidden={!open} aria-label="Chat">
+      <div className="call-panel-head">
+        <strong>Chat</strong>
+        <button type="button" className="call-icon-btn" onClick={onClose} aria-label="Close chat">
+          <CloseIcon />
+        </button>
+      </div>
+      <div className="call-chat-list" ref={listRef}>
+        {messages.length === 0 ? (
+          <p className="call-chat-empty">Messages you send here are seen by everyone in the call, and disappear when the call ends.</p>
+        ) : (
+          messages.map((m) =>
+            m.system ? (
+              <p key={m.id} className="call-chat-system">{m.text}</p>
+            ) : (
+              <div key={m.id} className={`call-chat-msg${m.mine ? ' mine' : ''}`}>
+                <div className="call-chat-meta">
+                  <strong>{m.mine ? 'You' : m.name}</strong>
+                  <span>{timeLabel(m.at)}</span>
+                </div>
+                <p>{m.text}</p>
+              </div>
+            ),
+          )
+        )}
+      </div>
+      <form className="call-chat-form" onSubmit={send}>
+        <input
+          value={draft}
+          maxLength={MAX_CHAT_LENGTH}
+          placeholder="Write a message"
+          onChange={(e) => setDraft(e.target.value)}
+          aria-label="Message"
+        />
+        <button type="submit" className="call-chat-send" disabled={!draft.trim()} aria-label="Send">
+          <SendIcon />
+        </button>
+      </form>
+    </aside>
+  );
+}
+
+// ---- people panel -----------------------------------------------------------
+
+function CallPeople({ open, people, myRole, onInvite, onAction, onClose }) {
+  const [expanded, setExpanded] = useState(null);
+  const canModerate = myRole === 'host' || myRole === 'cohost';
+
+  return (
+    <aside className="call-panel call-people" hidden={!open} aria-label="People">
+      <div className="call-panel-head">
+        <strong>People ({people.length})</strong>
+        <button type="button" className="call-icon-btn" onClick={onClose} aria-label="Close people">
+          <CloseIcon />
+        </button>
+      </div>
+      <div className="call-people-actions">
+        <button type="button" className="call-people-btn" onClick={onInvite}>
+          <InviteIcon size={18} /> Invite people
+        </button>
+        {canModerate && people.length > 1 && (
+          <button type="button" className="call-people-btn" onClick={() => onAction('mute_all')}>
+            <MicOffIcon size={18} /> Mute everyone
+          </button>
+        )}
+      </div>
+      <ul className="call-people-list">
+        {people.map((p) => {
+          const role = roleOf(p);
+          const manageable = canModerate && !p.isLocal && role !== 'host';
+          const isOpen = manageable && expanded === p.identity;
+          return (
+            <li key={p.identity} className={isOpen ? 'open' : ''}>
+              <button
+                type="button"
+                className="call-person"
+                disabled={!manageable}
+                onClick={() => setExpanded(isOpen ? null : p.identity)}
+                aria-expanded={manageable ? isOpen : undefined}
+              >
+                <Avatar participant={p} size="sm" />
+                <span className="call-person-name">{p.isLocal ? `${p.name || 'You'} (you)` : p.name || 'Guest'}</span>
+                <RoleBadge role={role} />
+                {!p.isMicrophoneEnabled && <span className="call-person-muted"><MicOffIcon size={16} /></span>}
+              </button>
+              {isOpen && (
+                <div className="call-person-actions">
+                  {p.isMicrophoneEnabled && (
+                    <button type="button" onClick={() => onAction('mute', p)}>Mute</button>
+                  )}
+                  {myRole === 'host' && (
+                    <button type="button" onClick={() => onAction(role === 'cohost' ? 'demote' : 'promote', p)}>
+                      {role === 'cohost' ? 'Remove as co-host' : 'Make co-host'}
+                    </button>
+                  )}
+                  {(myRole === 'host' || role !== 'cohost') && (
+                    <button type="button" className="danger" onClick={() => onAction('remove', p)}>Remove from call</button>
+                  )}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {myRole === 'host' && people.length > 1 && (
+        <p className="call-people-hint">Tap someone to mute them, make them a co-host, or remove them.</p>
+      )}
+      {myRole === 'cohost' && people.length > 1 && (
+        <p className="call-people-hint">You're a co-host. Tap someone to mute or remove them.</p>
+      )}
+    </aside>
+  );
+}
+
+// ---- demo stand-ins (no Supabase configured) --------------------------------
+
+const demoPerson = (identity, name, extra = {}) => ({
+  identity,
+  name,
+  isLocal: false,
+  isSpeaking: false,
+  isMicrophoneEnabled: true,
+  metadata: '',
+  getTrackPublication: () => undefined,
+  ...extra,
+});
 
 // ---- the call ---------------------------------------------------------------
 
@@ -256,7 +452,7 @@ export default function CallRoom({ request, onClose }) {
   const [info, setInfo] = useState(null);
   const [infoError, setInfoError] = useState('');
   const [title, setTitle] = useState('');
-  const [micOn, setMicOn] = useState(true);
+  const [micOn, setMicOn] = useState(true); // lobby choice (and demo mode)
   const [camOn, setCamOn] = useState(false);
   const [facing, setFacing] = useState('user');
   const [error, setError] = useState('');
@@ -264,23 +460,56 @@ export default function CallRoom({ request, onClose }) {
   const [isHost, setIsHost] = useState(isStart);
   const [callTitle, setCallTitle] = useState('');
   const [toast, setToast] = useState('');
-  const [bibleOpen, setBibleOpen] = useState(false);
+  const [panel, setPanel] = useState(null); // null | 'bible' | 'chat' | 'people'
+  const [trayOpen, setTrayOpen] = useState(false);
   const [leaveOpen, setLeaveOpen] = useState(false);
+  const [confirmRemove, setConfirmRemove] = useState(null);
   const [reconnecting, setReconnecting] = useState(false);
   const [audioBlocked, setAudioBlocked] = useState(false);
   const [shared, setShared] = useState(null);
+  const [messages, setMessages] = useState([]);
+  const [unread, setUnread] = useState(0);
+  const [floating, setFloating] = useState([]);
+  const [demoPeople, setDemoPeople] = useState(() => [
+    demoPerson('demo-ada', 'Ada Okafor'),
+    demoPerson('demo-paul', 'Paul Eze', { metadata: JSON.stringify({ cohost: true }) }),
+  ]);
   const [, setTick] = useState(0);
   const roomRef = useRef(null);
   const audioBoxRef = useRef(null);
   const lastSharedRef = useRef(null);
   const leavingRef = useRef(false);
   const toastTimer = useRef(null);
+  const panelRef = useRef(panel);
+  const lastReactionAt = useRef(0);
+  const idCounter = useRef(0);
   const bump = () => setTick((t) => t + 1);
+  const nextId = () => {
+    idCounter.current += 1;
+    return idCounter.current;
+  };
+
+  useEffect(() => {
+    panelRef.current = panel;
+    if (panel === 'chat') setUnread(0);
+  }, [panel]);
 
   const flash = (message) => {
     setToast(message);
     clearTimeout(toastTimer.current);
     toastTimer.current = setTimeout(() => setToast(''), 3500);
+  };
+
+  const addMessage = (msg) => {
+    setMessages((list) => [...list, { id: nextId(), at: Date.now(), ...msg }].slice(-MAX_CHAT_MESSAGES));
+    if (!msg.system && !msg.mine && panelRef.current !== 'chat') setUnread((n) => n + 1);
+  };
+
+  const addFloating = (label, name) => {
+    const id = nextId();
+    const offset = Math.floor(Math.random() * 60);
+    setFloating((list) => [...list.slice(-12), { id, label, name, offset }]);
+    setTimeout(() => setFloating((list) => list.filter((f) => f.id !== id)), 3200);
   };
 
   // Lobby: what is this call?
@@ -298,7 +527,7 @@ export default function CallRoom({ request, onClose }) {
       .catch((e) => setInfoError(e.message));
   }, [code, isStart]);
 
-  // Hide the page underneath and keep the screen on during the call.
+  // Hide the page underneath while the call is open.
   useEffect(() => {
     const prev = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
@@ -307,6 +536,7 @@ export default function CallRoom({ request, onClose }) {
     };
   }, []);
 
+  // Keep the screen on during the call.
   useEffect(() => {
     if (phase !== 'live' || !('wakeLock' in navigator)) return undefined;
     let lock = null;
@@ -333,23 +563,71 @@ export default function CallRoom({ request, onClose }) {
     [],
   );
 
-  const sendPassage = (room, passage, destinationIdentities) => {
-    const payload = new TextEncoder().encode(
-      JSON.stringify({ type: 'passage', book: passage.book, chapter: passage.chapter, verse: passage.verse || null, version: passage.version }),
-    );
+  const sendData = (room, topic, obj, destinationIdentities) => {
+    if (!room) return;
     room.localParticipant
-      .publishData(payload, { reliable: true, topic: 'bible', ...(destinationIdentities ? { destinationIdentities } : {}) })
+      .publishData(new TextEncoder().encode(JSON.stringify(obj)), {
+        reliable: true,
+        topic,
+        ...(destinationIdentities ? { destinationIdentities } : {}),
+      })
       .catch(() => {});
+  };
+
+  const passagePayload = (p) => ({ type: 'passage', book: p.book, chapter: p.chapter, verse: p.verse || null, version: p.version });
+
+  const handleData = (room, payload, participant, topic) => {
+    if (!participant) return;
+    let msg;
+    try {
+      msg = JSON.parse(new TextDecoder().decode(payload));
+    } catch {
+      return;
+    }
+    const by = participant.name || 'Someone';
+
+    if (topic === 'bible') {
+      const book = BOOK_BY_ID[msg?.book];
+      const chapter = Number(msg?.chapter);
+      if (msg?.type !== 'passage' || !book || !Number.isInteger(chapter) || chapter < 1 || chapter > book.chapters) return;
+      const verse = Number.isInteger(msg.verse) && msg.verse > 0 ? msg.verse : null;
+      const passage = { book: book.id, chapter, verse, version: String(msg.version || '') };
+      lastSharedRef.current = { ...passage, byIdentity: participant.identity };
+      setShared({ ...passage, by, at: Date.now() });
+      addMessage({ system: true, text: `${by} shared ${passageLabel(passage)}` });
+      // Open the Bible unless they're busy in chat or the people list.
+      if (!panelRef.current || panelRef.current === 'bible') setPanel('bible');
+      flash(`${by} shared ${passageLabel(passage)}`);
+    } else if (topic === 'chat') {
+      const text = typeof msg?.text === 'string' ? msg.text.trim().slice(0, MAX_CHAT_LENGTH) : '';
+      if (text) addMessage({ name: by, text });
+    } else if (topic === 'reaction') {
+      if (REACTIONS.includes(msg?.r)) addFloating(msg.r, by);
+    } else if (topic === 'moderation') {
+      // Only believe hosts and co-hosts.
+      if (!roleOf(participant)) return;
+      const me = room.localParticipant;
+      if (msg?.action === 'mute' && msg.target === me.identity) {
+        flash(`${by} muted you. Tap the microphone to speak again.`);
+      } else if (msg?.action === 'mute_all' && roleOf(me) !== 'host') {
+        flash(`${by} muted everyone. Tap the microphone to speak again.`);
+      }
+      bump();
+    }
   };
 
   const wireRoom = (room) => {
     room
       .on(RoomEvent.ParticipantConnected, (p) => {
         bump();
+        addMessage({ system: true, text: `${p.name || 'Someone'} joined` });
         const last = lastSharedRef.current;
-        if (last && last.byIdentity === room.localParticipant.identity) sendPassage(room, last, [p.identity]);
+        if (last && last.byIdentity === room.localParticipant.identity) sendData(room, 'bible', passagePayload(last), [p.identity]);
       })
-      .on(RoomEvent.ParticipantDisconnected, bump)
+      .on(RoomEvent.ParticipantDisconnected, (p) => {
+        bump();
+        addMessage({ system: true, text: `${p.name || 'Someone'} left` });
+      })
       .on(RoomEvent.TrackSubscribed, (track) => {
         if (track.kind === Track.Kind.Audio) {
           const el = track.attach();
@@ -366,29 +644,17 @@ export default function CallRoom({ request, onClose }) {
       .on(RoomEvent.LocalTrackPublished, bump)
       .on(RoomEvent.LocalTrackUnpublished, bump)
       .on(RoomEvent.ActiveSpeakersChanged, bump)
-      .on(RoomEvent.ParticipantMetadataChanged, bump)
+      .on(RoomEvent.ParticipantMetadataChanged, (_old, p) => {
+        bump();
+        if (p?.isLocal) {
+          const role = roleOf(p);
+          flash(role === 'cohost' ? "You're now a co-host. You can mute and remove people." : role ? '' : 'You are no longer a co-host.');
+        }
+      })
       .on(RoomEvent.Reconnecting, () => setReconnecting(true))
       .on(RoomEvent.Reconnected, () => setReconnecting(false))
       .on(RoomEvent.AudioPlaybackStatusChanged, () => setAudioBlocked(!room.canPlaybackAudio))
-      .on(RoomEvent.DataReceived, (payload, participant, _kind, topic) => {
-        if (topic !== 'bible' || !participant) return;
-        let msg;
-        try {
-          msg = JSON.parse(new TextDecoder().decode(payload));
-        } catch {
-          return;
-        }
-        const book = BOOK_BY_ID[msg?.book];
-        const chapter = Number(msg?.chapter);
-        if (msg?.type !== 'passage' || !book || !Number.isInteger(chapter) || chapter < 1 || chapter > book.chapters) return;
-        const verse = Number.isInteger(msg.verse) && msg.verse > 0 ? msg.verse : null;
-        const passage = { book: book.id, chapter, verse, version: String(msg.version || '') };
-        const by = participant.name || 'Someone';
-        lastSharedRef.current = { ...passage, byIdentity: participant.identity };
-        setShared({ ...passage, by, at: Date.now() });
-        setBibleOpen(true);
-        flash(`${by} shared ${passageLabel(passage)}`);
-      })
+      .on(RoomEvent.DataReceived, (payload, participant, _kind, topic) => handleData(room, payload, participant, topic))
       .on(RoomEvent.Disconnected, (reason) => {
         roomRef.current = null;
         if (leavingRef.current) return;
@@ -405,33 +671,33 @@ export default function CallRoom({ request, onClose }) {
       });
   };
 
+  const room = roomRef.current;
+  const liveMic = room ? room.localParticipant.isMicrophoneEnabled : micOn;
+  const liveCam = room ? room.localParticipant.isCameraEnabled : camOn;
+
   const setMic = async (on) => {
-    const room = roomRef.current;
-    if (!room) {
+    const r = roomRef.current;
+    if (!r) {
       setMicOn(on);
       return;
     }
     try {
-      await room.localParticipant.setMicrophoneEnabled(on);
-      setMicOn(on);
+      await r.localParticipant.setMicrophoneEnabled(on);
     } catch (e) {
-      setMicOn(false);
       flash(permissionMessage(e, 'microphone'));
     }
     bump();
   };
 
   const setCam = async (on) => {
-    const room = roomRef.current;
-    if (!room) {
+    const r = roomRef.current;
+    if (!r) {
       setCamOn(on);
       return;
     }
     try {
-      await room.localParticipant.setCameraEnabled(on, on ? { facingMode: facing } : undefined);
-      setCamOn(on);
+      await r.localParticipant.setCameraEnabled(on, on ? { facingMode: facing, resolution: CAMERA_RESOLUTION } : undefined);
     } catch (e) {
-      setCamOn(false);
       flash(permissionMessage(e, 'camera'));
     }
     bump();
@@ -442,7 +708,7 @@ export default function CallRoom({ request, onClose }) {
     if (!track) return;
     const next = facing === 'user' ? 'environment' : 'user';
     try {
-      await track.restartTrack({ facingMode: next });
+      await track.restartTrack({ facingMode: next, resolution: CAMERA_RESOLUTION });
       setFacing(next);
     } catch {
       flash("Couldn't switch cameras.");
@@ -454,7 +720,7 @@ export default function CallRoom({ request, onClose }) {
     setError('');
     setPhase('connecting');
     if (!callsAvailable) {
-      // Demo mode (no Supabase): show the call screen with just you in it.
+      // Demo mode (no Supabase): show the call screen with stand-in people.
       setCallTitle(title.trim() || info?.title || 'Prayer call');
       setPhase('live');
       return;
@@ -469,25 +735,20 @@ export default function CallRoom({ request, onClose }) {
       const joined = await joinCall(callCode);
       setCallTitle(joined.title);
       setIsHost(joined.isHost);
-      const room = new Room({
-        adaptiveStream: true,
-        dynacast: true,
-        videoCaptureDefaults: { resolution: VideoPresets.h360.resolution },
-        publishDefaults: { simulcast: true },
-      });
-      roomRef.current = room;
-      wireRoom(room);
-      await room.connect(joined.url, joined.token);
+      const r = new Room(ROOM_OPTIONS);
+      roomRef.current = r;
+      wireRoom(r);
+      await r.connect(joined.url, joined.token);
       setPhase('live');
-      room.startAudio().catch(() => {});
-      setAudioBlocked(!room.canPlaybackAudio);
+      r.startAudio().catch(() => {});
+      setAudioBlocked(!r.canPlaybackAudio);
       if (micOn) await setMic(true);
       if (camOn) await setCam(true);
     } catch (e) {
-      const room = roomRef.current;
+      const r = roomRef.current;
       roomRef.current = null;
       leavingRef.current = true;
-      await room?.disconnect();
+      await r?.disconnect();
       leavingRef.current = false;
       setError(e?.message || "Couldn't join the call. Please try again.");
       setPhase('lobby');
@@ -533,15 +794,79 @@ export default function CallRoom({ request, onClose }) {
   };
 
   const sharePassage = (passage) => {
-    const room = roomRef.current;
+    const r = roomRef.current;
     const clean = { book: passage.book, chapter: passage.chapter, verse: passage.verse || null, version: passage.version };
-    lastSharedRef.current = { ...clean, byIdentity: room?.localParticipant.identity ?? 'me' };
-    if (room) sendPassage(room, clean);
+    lastSharedRef.current = { ...clean, byIdentity: r?.localParticipant.identity ?? 'me' };
+    sendData(r, 'bible', passagePayload(clean));
     setShared({ ...clean, by: 'You', at: Date.now() });
+    addMessage({ system: true, text: `You shared ${passageLabel(clean)}` });
     flash(`${passageLabel(clean)} is now open for everyone`);
   };
 
-  // ---- render -----------------------------------------------------------
+  const sendChat = (text) => {
+    const clean = text.slice(0, MAX_CHAT_LENGTH);
+    sendData(roomRef.current, 'chat', { text: clean });
+    addMessage({ mine: true, name: 'You', text: clean });
+  };
+
+  const react = (label) => {
+    const now = Date.now();
+    if (now - lastReactionAt.current < 400) return;
+    lastReactionAt.current = now;
+    sendData(roomRef.current, 'reaction', { r: label });
+    addFloating(label, 'You');
+  };
+
+  const moderate = async (action, person) => {
+    if (action === 'remove' && !confirmRemove) {
+      setConfirmRemove(person);
+      return;
+    }
+    setConfirmRemove(null);
+    const name = person?.name || 'them';
+    const done = {
+      mute: `${name} is muted.`,
+      mute_all: 'Everyone is muted.',
+      promote: `${name} is now a co-host.`,
+      demote: `${name} is no longer a co-host.`,
+      remove: `${name} was removed from the call.`,
+    }[action];
+
+    if (!callsAvailable) {
+      // Demo mode: act on the stand-ins so the screens can be tried out.
+      setDemoPeople((list) =>
+        action === 'remove'
+          ? list.filter((p) => p.identity !== person.identity)
+          : list.map((p) => {
+              if (action === 'mute_all' || (action === 'mute' && p.identity === person.identity)) return { ...p, isMicrophoneEnabled: false };
+              if (p.identity !== person?.identity) return p;
+              if (action === 'promote') return { ...p, metadata: JSON.stringify({ cohost: true }) };
+              if (action === 'demote') return { ...p, metadata: '' };
+              return p;
+            }),
+      );
+      flash(done);
+      return;
+    }
+
+    try {
+      await moderateCall(code, action, person?.identity);
+      if (action === 'mute' || action === 'mute_all') {
+        sendData(roomRef.current, 'moderation', { action, target: person?.identity ?? null });
+      }
+      flash(done);
+    } catch (e) {
+      flash(e.message);
+    }
+    bump();
+  };
+
+  const togglePanel = (name) => {
+    setTrayOpen(false);
+    setPanel((p) => (p === name ? null : name));
+  };
+
+  // ---- render -------------------------------------------------------------
 
   let body;
   if (phase === 'lobby' || phase === 'connecting') {
@@ -559,12 +884,7 @@ export default function CallRoom({ request, onClose }) {
               <p>Pray, read and talk together, with the Bible open inside the call.</p>
               <label className="call-field">
                 <span>Name your call</span>
-                <input
-                  value={title}
-                  maxLength={80}
-                  placeholder="Prayer call"
-                  onChange={(e) => setTitle(e.target.value)}
-                />
+                <input value={title} maxLength={80} placeholder="Prayer call" onChange={(e) => setTitle(e.target.value)} />
               </label>
             </>
           ) : infoError ? (
@@ -617,17 +937,18 @@ export default function CallRoom({ request, onClose }) {
       </div>
     );
   } else {
-    const room = roomRef.current;
     const demoSelf = {
       identity: 'me',
       name: 'You',
       isLocal: true,
       isSpeaking: false,
       isMicrophoneEnabled: micOn,
-      metadata: '',
+      metadata: JSON.stringify({ host: isHost }),
       getTrackPublication: () => undefined,
     };
-    const people = room ? [room.localParticipant, ...room.remoteParticipants.values()] : [demoSelf];
+    const people = room ? [room.localParticipant, ...room.remoteParticipants.values()] : [demoSelf, ...demoPeople];
+    const me = people[0];
+    const myRole = roleOf(me) || (isHost ? 'host' : null);
     const alone = people.length === 1;
 
     body = (
@@ -637,8 +958,8 @@ export default function CallRoom({ request, onClose }) {
             <strong>{callTitle || 'Prayer call'}</strong>
             <span>{people.length} {people.length === 1 ? 'person' : 'people'}</span>
           </div>
-          <button type="button" className="call-pill" onClick={invite}>
-            <InviteIcon size={18} /> Invite
+          <button type="button" className={`call-pill${panel === 'people' ? ' active' : ''}`} onClick={() => togglePanel('people')}>
+            <PeopleIcon size={18} /> People
           </button>
         </header>
 
@@ -649,12 +970,17 @@ export default function CallRoom({ request, onClose }) {
           </button>
         )}
 
-        <div className={`call-body${bibleOpen ? ' with-bible' : ''}`}>
+        <div className={`call-body${panel ? ' with-panel' : ''}`}>
           <div className={`call-stage count-${Math.min(people.length, 5)}`}>
             {people.map((p) => (
-              <ParticipantTile key={p.identity} participant={p} mirrored={p.isLocal && facing === 'user'} />
+              <ParticipantTile
+                key={p.identity}
+                participant={p}
+                mirrored={p.isLocal && facing === 'user'}
+                onFlip={p.isLocal && room ? flipCamera : undefined}
+              />
             ))}
-            {alone && !bibleOpen && (
+            {alone && !panel && (
               <div className="call-waiting">
                 <p>Waiting for others to join.</p>
                 <button type="button" className="call-pill" onClick={invite}>
@@ -663,25 +989,54 @@ export default function CallRoom({ request, onClose }) {
               </div>
             )}
           </div>
-          <CallBible open={bibleOpen} shared={shared} onShare={sharePassage} onClose={() => setBibleOpen(false)} />
+          <div className="call-floating" aria-hidden="true">
+            {floating.map((f) => (
+              <div key={f.id} className={`call-float${f.label === 'Amen' ? ' word' : ''}`} style={{ left: `${f.offset}%` }}>
+                <span className="call-float-label">{f.label}</span>
+                <span className="call-float-name">{f.name}</span>
+              </div>
+            ))}
+          </div>
+          <CallBible open={panel === 'bible'} shared={shared} onShare={sharePassage} onClose={() => setPanel(null)} />
+          <CallChat open={panel === 'chat'} messages={messages} onSend={sendChat} onClose={() => setPanel(null)} />
+          <CallPeople
+            open={panel === 'people'}
+            people={people}
+            myRole={myRole}
+            onInvite={invite}
+            onAction={moderate}
+            onClose={() => setPanel(null)}
+          />
         </div>
 
+        {trayOpen && (
+          <div className="call-tray" role="group" aria-label="Reactions">
+            {REACTIONS.map((r) => (
+              <button key={r} type="button" className={r === 'Amen' ? 'word' : ''} onClick={() => react(r)}>
+                {r}
+              </button>
+            ))}
+          </div>
+        )}
+
         <nav className="call-controls" aria-label="Call controls">
-          <button type="button" className={`call-ctl${micOn ? '' : ' off'}`} onClick={() => setMic(!micOn)} aria-label={micOn ? 'Mute microphone' : 'Unmute microphone'}>
-            {micOn ? <MicIcon /> : <MicOffIcon />}
+          <button type="button" className={`call-ctl${liveMic ? '' : ' off'}`} onClick={() => setMic(!liveMic)} aria-label={liveMic ? 'Mute microphone' : 'Unmute microphone'}>
+            {liveMic ? <MicIcon /> : <MicOffIcon />}
           </button>
-          <button type="button" className={`call-ctl${camOn ? '' : ' off'}`} onClick={() => setCam(!camOn)} aria-label={camOn ? 'Turn camera off' : 'Turn camera on'}>
-            {camOn ? <CamIcon /> : <CamOffIcon />}
+          <button type="button" className={`call-ctl${liveCam ? '' : ' off'}`} onClick={() => setCam(!liveCam)} aria-label={liveCam ? 'Turn camera off' : 'Turn camera on'}>
+            {liveCam ? <CamIcon /> : <CamOffIcon />}
           </button>
-          {camOn && room && (
-            <button type="button" className="call-ctl" onClick={flipCamera} aria-label="Switch camera">
-              <FlipIcon />
-            </button>
-          )}
-          <button type="button" className={`call-ctl${bibleOpen ? ' active' : ''}`} onClick={() => setBibleOpen(!bibleOpen)} aria-label={bibleOpen ? 'Hide Bible' : 'Open Bible'}>
+          <button type="button" className={`call-ctl${trayOpen ? ' active' : ''}`} onClick={() => setTrayOpen(!trayOpen)} aria-label="Reactions" aria-expanded={trayOpen}>
+            <SmileIcon />
+          </button>
+          <button type="button" className={`call-ctl${panel === 'chat' ? ' active' : ''}`} onClick={() => togglePanel('chat')} aria-label={unread ? `Chat, ${unread} unread` : 'Chat'}>
+            <ChatIcon />
+            {unread > 0 && <span className="call-badge">{unread > 9 ? '9+' : unread}</span>}
+          </button>
+          <button type="button" className={`call-ctl${panel === 'bible' ? ' active' : ''}`} onClick={() => togglePanel('bible')} aria-label={panel === 'bible' ? 'Hide Bible' : 'Open Bible'}>
             <BookIcon />
           </button>
-          <button type="button" className="call-ctl hangup" onClick={() => (isHost ? setLeaveOpen(true) : leave(false))} aria-label="Leave call">
+          <button type="button" className="call-ctl hangup" onClick={() => (myRole === 'host' ? setLeaveOpen(true) : leave(false))} aria-label="Leave call">
             <HangUpIcon />
           </button>
         </nav>
@@ -692,6 +1047,18 @@ export default function CallRoom({ request, onClose }) {
               <button type="button" className="call-sheet-btn danger" onClick={() => leave(true)}>End call for everyone</button>
               <button type="button" className="call-sheet-btn" onClick={() => leave(false)}>Leave, keep the call going</button>
               <button type="button" className="call-sheet-btn muted" onClick={() => setLeaveOpen(false)}>Cancel</button>
+            </div>
+          </div>
+        )}
+
+        {confirmRemove && (
+          <div className="call-sheet-backdrop" onClick={() => setConfirmRemove(null)}>
+            <div className="call-sheet" onClick={(e) => e.stopPropagation()}>
+              <p className="call-sheet-text">
+                Remove {confirmRemove.name || 'this person'} from the call? They won't be able to rejoin it.
+              </p>
+              <button type="button" className="call-sheet-btn danger" onClick={() => moderate('remove', confirmRemove)}>Remove</button>
+              <button type="button" className="call-sheet-btn muted" onClick={() => setConfirmRemove(null)}>Cancel</button>
             </div>
           </div>
         )}

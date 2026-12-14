@@ -39,6 +39,8 @@ export const createCall = (title) => callRoom({ action: 'create', title });
 export const getCallInfo = (code) => callRoom({ action: 'info', code });
 export const joinCall = (code) => callRoom({ action: 'join', code });
 export const endCall = (code) => callRoom({ action: 'end', code });
+// action: 'promote' | 'demote' | 'mute' | 'mute_all' | 'remove'
+export const moderateCall = (code, action, target) => callRoom({ action, code, target });
 
 // ---- arriving through a /call/<code> link --------------------------------
 // The code is parked in localStorage first, so it survives signing in
