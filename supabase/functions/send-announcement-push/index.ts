@@ -1,4 +1,4 @@
-// One-time broadcast: sends a real Web Push notification (the kind that
+// Broadcast: sends a real Web Push notification (the kind that
 // shows up in the phone's own notification tray, same as any other app --
 // not just the in-app bell) to every currently-saved push subscription.
 // Unlike send-reminder-pushes, this isn't on a schedule and doesn't check
@@ -12,7 +12,11 @@
 //
 // Deploy with: `supabase functions deploy send-announcement-push --no-verify-jwt`
 // Invoke with: curl -X POST https://<project-ref>.supabase.co/functions/v1/send-announcement-push \
-//   -H "X-Announcement-Secret: <the ANNOUNCEMENT_SECRET value>"
+//   -H "X-Announcement-Secret: <the ANNOUNCEMENT_SECRET value>" \
+//   -H "Content-Type: application/json" -d '{"title": "Crescamus", "body": "..."}'
+//
+// The message is sent with each request (no redeploy for a new announcement).
+// A request without a title and body is refused before anything is sent.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import webpush from "npm:web-push@3.6.7";
@@ -29,16 +33,24 @@ const supabase = createClient(
   Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
 );
 
-// Edit this before deploying/invoking if the wording should change.
-const MESSAGE = {
-  title: "Crescamus",
-  body: "Happy Solemnity of the Assumption! Wishing you a blessed feast day.",
-};
 
 Deno.serve(async (req) => {
   if (req.headers.get("X-Announcement-Secret") !== ANNOUNCEMENT_SECRET) {
     return new Response("Unauthorized", { status: 401 });
   }
+
+  let payload: { title?: string; body?: string };
+  try {
+    payload = await req.json();
+  } catch {
+    payload = {};
+  }
+  const title = typeof payload.title === "string" ? payload.title.trim() : "";
+  const body = typeof payload.body === "string" ? payload.body.trim() : "";
+  if (!title || !body) {
+    return new Response(JSON.stringify({ error: "Both 'title' and 'body' are required" }), { status: 400 });
+  }
+  const MESSAGE = { title: title.slice(0, 80), body: body.slice(0, 240) };
 
   const { data: subs, error } = await supabase
     .from("push_subscriptions")
