@@ -47,32 +47,48 @@ function urlBase64ToUint8Array(base64String) {
   return Uint8Array.from([...raw].map((char) => char.charCodeAt(0)));
 }
 
-// Subscribes this browser to Web Push so reminders can arrive even with the
-// app fully closed (see supabase/functions/send-reminder-pushes). Returns
-// the subscription in the plain shape api.upsertPushSubscription expects,
-// or null if push isn't supported/permitted here — callers should treat
-// that as "background push isn't available on this device," not an error;
-// the tab-open scheduler below still works regardless.
-export async function subscribeToPushNotifications() {
+// Makes sure this device is registered for Web Push, so notifications arrive
+// with the app closed (see supabase/functions/send-reminder-pushes). Runs on
+// every launch, because registrations don't last: when the push service
+// retires one, the server deletes its row and nothing else would notice.
+//
+// isSaved(endpoint) -> does the server still have this registration for the
+// signed-in user? save(subscription) stores a new one. Both throw on failure.
+//
+// If the browser has a registration the server doesn't, it was retired,
+// belongs to another account used on this device, or never got saved. All
+// three need a new one: saving the old one again would just be deleted again.
+//
+// Returns true (registered), false (couldn't register) or null (push isn't
+// available here; the tab-open scheduler below still works regardless).
+let pushSync = null;
+export function syncPushSubscription(handlers) {
+  if (!pushSync) pushSync = runPushSync(handlers).finally(() => { pushSync = null; });
+  return pushSync;
+}
+
+async function runPushSync({ isSaved, save }) {
   if (typeof window === 'undefined' || !('PushManager' in window)) return null;
   const vapidKey = import.meta.env.VITE_VAPID_PUBLIC_KEY;
   if (!vapidKey) return null;
-
-  const reg = await ensureServiceWorker();
-  if (!reg) return null;
+  if (!(await ensureServiceWorker())) return null;
 
   try {
-    let subscription = await reg.pushManager.getSubscription();
-    if (!subscription) {
-      subscription = await reg.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(vapidKey)
-      });
+    const reg = await navigator.serviceWorker.ready; // subscribe() needs it active
+    const existing = await reg.pushManager.getSubscription();
+    if (existing) {
+      if (await isSaved(existing.endpoint)) return true;
+      await existing.unsubscribe();
     }
+    const subscription = await reg.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: urlBase64ToUint8Array(vapidKey)
+    });
     const json = subscription.toJSON();
-    return { endpoint: json.endpoint, p256dh: json.keys.p256dh, auth: json.keys.auth };
+    await save({ endpoint: json.endpoint, p256dh: json.keys.p256dh, auth: json.keys.auth });
+    return true;
   } catch {
-    return null; // permission denied, browser quirk, etc. -- fail quietly
+    return false; // offline, permission withdrawn, browser quirk -- retried next launch
   }
 }
 
@@ -206,6 +222,9 @@ async function fire(title, body) {
   try {
     if ('serviceWorker' in navigator) {
       const reg = await navigator.serviceWorker.getRegistration();
+      // Registered for push: the server's push for this same reminder shows
+      // the notification, so a second one here would be a duplicate.
+      if (await reg?.pushManager?.getSubscription()) return;
       if (reg) {
         await reg.showNotification(title, options);
         return;

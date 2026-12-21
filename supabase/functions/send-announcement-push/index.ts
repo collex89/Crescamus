@@ -67,7 +67,8 @@ Deno.serve(async (req) => {
     try {
       await webpush.sendNotification(
         { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
-        JSON.stringify(MESSAGE)
+        JSON.stringify(MESSAGE),
+        { urgency: "high", TTL: 24 * 3600 } // high, or Android holds it while the phone sleeps
       );
       sent++;
     } catch (err) {

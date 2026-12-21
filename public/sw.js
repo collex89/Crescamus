@@ -181,10 +181,10 @@ self.addEventListener('notificationclose', (event) => {
 const ALARM_VIBRATION = Array.from({ length: 20 }, (_, i) => (i % 2 === 0 ? 700 : 300));
 
 // Background push delivery (see supabase/functions/send-reminder-pushes).
-// If the app is already open in some tab, its own JS scheduler
-// (src/lib/reminders.js) is already handling this reminder -- with a nicer
-// alarm tone than a plain notification can give -- so showing this one too
-// would just be a duplicate. Only show it when nothing is open.
+// Every push is shown, even with the app open: phones keep a minimised app
+// listed as open for hours, and browsers penalise (Safari: cancel) a
+// registration whose pushes arrive without showing anything. The in-app
+// scheduler leaves the notification to this handler and only adds its bell.
 self.addEventListener('push', (event) => {
   event.waitUntil(
     (async () => {
@@ -214,8 +214,6 @@ self.addEventListener('push', (event) => {
         return;
       }
 
-      if (clientList.length > 0) return;
-
       const options = {
         body: payload.body,
         icon: '/icons/icon-192.png',
@@ -224,9 +222,11 @@ self.addEventListener('push', (event) => {
       // Reminders carry a per-reminder-per-day tag: each re-alert replaces
       // the previous notification instead of stacking, and renotify makes
       // the replacement buzz and sound again rather than updating silently.
+      // With the app on screen its own bell is already ringing, so there the
+      // re-alerts just update quietly.
       if (payload.tag) {
         options.tag = payload.tag;
-        options.renotify = true;
+        options.renotify = !clientList.some((c) => c.visibilityState === 'visible');
         options.data = { ackTag: payload.tag };
       }
       if (payload.alarm) {

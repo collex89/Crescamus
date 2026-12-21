@@ -12,7 +12,7 @@ import { loadBookChapter, BOOKS_LIBRARY } from './lib/books';
 import { getDailyVerse } from './data/dailyVerses';
 import { PRIVACY_POLICY, TERMS_OF_SERVICE } from './data/legalContent';
 import { MISSION, ABOUT_FEATURES, CONTENT_SOURCING_NOTE, CONTACT_EMAIL, SOCIAL_LINKS } from './data/aboutContent';
-import { startReminderScheduler, requestNotificationPermission, getNotificationPermission, isNotificationSupported, unlockAlarmAudio, subscribeToPushNotifications, getDeviceTimezone } from './lib/reminders';
+import { startReminderScheduler, requestNotificationPermission, getNotificationPermission, isNotificationSupported, unlockAlarmAudio, syncPushSubscription, getDeviceTimezone } from './lib/reminders';
 import { renderFormattedText, wrapSelection, prefixLines, insertAtCursor } from './lib/textFormatting';
 import { downloadVerseImage } from './lib/verseImage';
 import { downloadPostImage } from './lib/postImage';
@@ -1478,6 +1478,24 @@ export default function App() {
   useEffect(() => {
     return startReminderScheduler(() => reminderStateRef.current);
   }, []);
+
+  // Keep this device registered for push. Checked on every launch and
+  // whenever permission is granted, since a registration can be retired at
+  // any time and the app would otherwise go quiet without anyone noticing.
+  const [pushConnected, setPushConnected] = useState(null); // null = not known / not available
+  const connectPush = (userId) => {
+    const timezone = getDeviceTimezone();
+    if (timezone) api.updateMyTimezone(userId, timezone).catch(() => {});
+    return syncPushSubscription({
+      isSaved: (endpoint) => api.isPushSubscriptionSaved(userId, endpoint),
+      save: (subscription) => api.savePushSubscription(userId, subscription)
+    }).then(setPushConnected);
+  };
+  const sessionUserId = session?.user?.id;
+  useEffect(() => {
+    if (!isSupabaseConfigured || !sessionUserId || notificationPermission !== 'granted') return;
+    connectPush(sessionUserId);
+  }, [sessionUserId, notificationPermission]);
 
   // The alarm tone a reminder plays needs the AudioContext unlocked by a
   // real user gesture at some point first — browsers block audio that
@@ -3037,16 +3055,7 @@ export default function App() {
       permission = await requestNotificationPermission();
       setNotificationPermission(permission);
     }
-    // Also covers people who granted permission before background push
-    // existed -- this call is cheap and idempotent (getSubscription() first),
-    // so it's safe to run every time this fires, not just on a fresh grant.
-    if (permission === 'granted' && isSupabaseConfigured && session) {
-      subscribeToPushNotifications().then((subscription) => {
-        if (subscription) api.upsertPushSubscription(session.user.id, subscription).catch(() => {});
-      });
-      const timezone = getDeviceTimezone();
-      if (timezone) api.updateMyTimezone(session.user.id, timezone).catch(() => {});
-    }
+    if (permission === 'granted' && isSupabaseConfigured && session) connectPush(session.user.id);
   };
 
   const toggleReminderEnabled = (key) => {
@@ -5250,6 +5259,13 @@ export default function App() {
                       <span><Icons.Notification /> Notifications</span>
                       {!isNotificationSupported() ? (
                         <span className="input-hint">Not supported in this browser.</span>
+                      ) : notificationPermission === 'granted' && pushConnected === false ? (
+                        <>
+                          <span className="input-error">This device isn't connected, so notifications won't arrive while Crescamus is closed.</span>
+                          <button type="button" className="filter-pill" onClick={maybeRequestNotificationPermission}>
+                            Reconnect
+                          </button>
+                        </>
                       ) : notificationPermission === 'granted' ? (
                         <span className="input-ok"><Icons.Check /> Enabled — you'll get these even when Crescamus is closed.</span>
                       ) : notificationPermission === 'denied' ? (

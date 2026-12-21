@@ -267,7 +267,11 @@ Deno.serve(async (req) => {
       try {
         await webpush.sendNotification(
           { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
-          JSON.stringify({ title: msg.title, body: msg.body, tag: msg.tag, alarm: msg.alarm })
+          JSON.stringify({ title: msg.title, body: msg.body, tag: msg.tag, alarm: msg.alarm }),
+          // High urgency, or Android holds it back while the phone sleeps.
+          // TTL: a prayer reminder is stale after an hour, a reading nudge
+          // is still useful a few hours later.
+          { urgency: "high", TTL: msg.alarm ? 3600 : 6 * 3600 }
         );
         sent++;
       } catch (err) {

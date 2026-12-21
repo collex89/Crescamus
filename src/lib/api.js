@@ -794,15 +794,23 @@ export async function updateMyTimezone(userId, timezone) {
   return supabase.from('profiles').update({ timezone }).eq('id', userId);
 }
 
-// One row per device/browser that's granted push permission. onConflict on
-// endpoint (not user+device) because the endpoint itself is what's unique --
-// re-subscribing the same browser reliably returns the same endpoint.
-export async function upsertPushSubscription(userId, subscription) {
-  if (!subscription) return { error: null };
-  return supabase.from('push_subscriptions').upsert(
-    { user_id: userId, endpoint: subscription.endpoint, p256dh: subscription.p256dh, auth: subscription.auth },
-    { onConflict: 'endpoint' }
-  );
+// One row per device/browser that's granted push permission. The server
+// deletes a row once the push service says that device's registration is
+// gone. Both throw on failure (see syncPushSubscription in reminders.js).
+export async function isPushSubscriptionSaved(userId, endpoint) {
+  const { data, error } = await supabase
+    .from('push_subscriptions')
+    .select('id')
+    .eq('user_id', userId)
+    .eq('endpoint', endpoint)
+    .maybeSingle();
+  if (error) throw error;
+  return !!data;
+}
+
+export async function savePushSubscription(userId, subscription) {
+  const { error } = await supabase.from('push_subscriptions').insert({ user_id: userId, ...subscription });
+  if (error) throw error;
 }
 
 // ------------------------------------------------------------- settings
