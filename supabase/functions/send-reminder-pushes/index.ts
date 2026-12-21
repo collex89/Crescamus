@@ -41,6 +41,10 @@ const LITURGICAL: Record<string, { title: string; body: string }> = {
 // src/data/mockData.js (BIBLE_BOOKS) and src/lib/books.js (BOOKS_LIBRARY)
 // -- both small, stable lists; keep in sync if either changes.
 const CONTINUE_READING_TIMES = ["09:00", "18:00"];
+// The minute job sometimes times out, most often exactly on the hour. Any run
+// in the next few minutes picks up a nudge that was missed; the claim below
+// makes sure each person still gets it once.
+const CONTINUE_READING_CATCH_UP_MINUTES = 10;
 
 const BIBLE_BOOK_NAMES: Record<string, string> = {
   "gen": "Genesis", "exo": "Exodus", "lev": "Leviticus", "num": "Numbers", "deu": "Deuteronomy",
@@ -70,17 +74,6 @@ function resolveContentName(contentType: string, contentId: string): string | nu
   if (contentType === "bible") return BIBLE_BOOK_NAMES[contentId] ?? null;
   if (contentType === "book") return CLASSICS_BOOK_NAMES[contentId] ?? null;
   return null;
-}
-
-function hhmmInTimezone(timeZone: string | null): string {
-  const tz = timeZone || "UTC";
-  try {
-    return new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date());
-  } catch {
-    // Unknown/garbled timezone string -- fall back to UTC rather than fail
-    // the whole run over one bad profile.
-    return new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date());
-  }
 }
 
 // Prayer reminders fire at their time and then re-alert at +1 and +2
@@ -113,14 +106,18 @@ function dateInTimezone(tz: string, at: Date): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(at);
 }
 
-// How many minutes past `targetHHMM` it is right now in `tz`, if that's
-// one of the re-alert offsets; otherwise null.
-function realertOffset(targetHHMM: string, tz: string): number | null {
+// How many minutes past `targetHHMM` it is right now in `tz` (0-1439).
+function minutesPast(targetHHMM: string, tz: string): number | null {
   const match = /^(\d{1,2}):(\d{2})$/.exec(targetHHMM || "");
   if (!match) return null;
   const target = Number(match[1]) * 60 + Number(match[2]);
-  const diff = (minutesInTimezone(tz) - target + 1440) % 1440;
-  return REALERT_OFFSETS.includes(diff) ? diff : null;
+  return (minutesInTimezone(tz) - target + 1440) % 1440;
+}
+
+// The same, but only if that's one of the re-alert offsets; otherwise null.
+function realertOffset(targetHHMM: string, tz: string): number | null {
+  const diff = minutesPast(targetHHMM, tz);
+  return diff !== null && REALERT_OFFSETS.includes(diff) ? diff : null;
 }
 
 // Tag identifying one reminder on one local day. The date is taken at the
@@ -218,10 +215,29 @@ Deno.serve(async (req) => {
   }
 
   // Continue Reading -- every profile, no enabled flag to check, at
-  // either of the two fixed local times above.
-  const continueReadingDue = (profiles || [])
-    .filter((p) => CONTINUE_READING_TIMES.includes(hhmmInTimezone(p.timezone)))
-    .map((p) => p.id);
+  // either of the two fixed local times above. Each nudge is claimed in
+  // reminder_acks first (one row per person per slot per day), and only the
+  // run that manages to add the row sends it.
+  const readingClaims: { user_id: string; tag: string }[] = [];
+  const readingOnTime = new Set<string>();
+  for (const p of profiles || []) {
+    const tz = validTimezone(p.timezone);
+    for (const slot of CONTINUE_READING_TIMES) {
+      const late = minutesPast(slot, tz);
+      if (late === null || late > CONTINUE_READING_CATCH_UP_MINUTES) continue;
+      readingClaims.push({ user_id: p.id, tag: `read:${slot.replace(":", "")}:${dateInTimezone(tz, new Date())}` });
+      if (late === 0) readingOnTime.add(p.id);
+    }
+  }
+  let continueReadingDue: string[] = [];
+  if (readingClaims.length > 0) {
+    const { data: claimed, error: claimError } = await supabase
+      .from("reminder_acks")
+      .upsert(readingClaims, { onConflict: "user_id,tag", ignoreDuplicates: true })
+      .select("user_id");
+    // Can't claim: send on the exact minute only, so nobody gets repeats.
+    continueReadingDue = claimError ? [...readingOnTime] : (claimed || []).map((c) => c.user_id);
+  }
 
   if (continueReadingDue.length > 0) {
     const { data: progressRows } = await supabase
