@@ -28,6 +28,7 @@ import {
   joinCall,
   listMeetings,
   moderateCall,
+  sendMeetingFeedback,
 } from '../lib/calls';
 import './CallRoom.css';
 
@@ -37,6 +38,8 @@ const REACTIONS = ['🙏', '❤️', '👏', '🙌', '🔥', 'Amen'];
 const MAX_PEOPLE_PER_CALL = 30; // enforced by the call-room function
 const MAX_CHAT_LENGTH = 500;
 const MAX_CHAT_MESSAGES = 200;
+const MAX_FEEDBACK_LENGTH = 1000;
+const RATING_LABELS = ['Poor', 'Fair', 'Good', 'Very good', 'Excellent'];
 
 // 720p from the camera; simulcast also sends 180p and 360p copies, and each
 // viewer only downloads the size its screen actually shows (adaptiveStream),
@@ -170,6 +173,11 @@ const outputLabel = (d) => {
   if (d.deviceId === 'default') return label ? `System default (${label})` : 'System default';
   return label || 'Speaker';
 };
+const StarIcon = () => (
+  <svg width="36" height="36" viewBox="0 0 24 24" strokeWidth="1.6" strokeLinejoin="round" aria-hidden="true">
+    <path d="M12 2.8l2.8 5.8 6.4.9-4.6 4.5 1.1 6.3L12 17.3l-5.7 3 1.1-6.3L2.8 9.5l6.4-.9z" />
+  </svg>
+);
 const ChevronLeft = () => svg(<path d="M15 18l-6-6 6-6" />, 20);
 const ChevronRight = () => svg(<path d="M9 18l6-6-6-6" />, 20);
 
@@ -485,6 +493,66 @@ function CallPeople({ open, people, myRole, onInvite, onAction, onClose }) {
   );
 }
 
+// ---- after the meeting ------------------------------------------------------
+
+function MeetingFeedback({ code, message, onClose }) {
+  const [rating, setRating] = useState(null);
+  const [comment, setComment] = useState('');
+  const [status, setStatus] = useState('idle'); // idle | sending | sent
+  const [error, setError] = useState('');
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setError('');
+    setStatus('sending');
+    try {
+      if (callsAvailable) await sendMeetingFeedback(code, { rating, comment: comment.trim() });
+      setStatus('sent');
+    } catch (err) {
+      setError(err.message);
+      setStatus('idle');
+    }
+  };
+
+  if (status === 'sent') {
+    return (
+      <div role="status">
+        <h2>Thank you</h2>
+        <p>We&rsquo;ve received your feedback and will use it to improve meetings.</p>
+        <button type="button" className="call-primary" onClick={onClose}>Done</button>
+      </div>
+    );
+  }
+
+  return (
+    <form onSubmit={submit}>
+      <h2>How was the meeting?</h2>
+      <p>{message}</p>
+      <div className="call-stars" role="radiogroup" aria-label="Rate the meeting">
+        {RATING_LABELS.map((label, i) => (
+          <label key={label} className={rating > i ? 'on' : ''}>
+            <input type="radio" name="meeting-rating" value={i + 1} checked={rating === i + 1} onChange={() => setRating(i + 1)} aria-label={`${i + 1} out of 5, ${label}`} />
+            <StarIcon />
+          </label>
+        ))}
+      </div>
+      <p className="call-stars-label">{rating ? RATING_LABELS[rating - 1] : 'Tap a star to rate it'}</p>
+      <label className="call-field">
+        <span>Your feedback (optional)</span>
+        <textarea rows={3} maxLength={MAX_FEEDBACK_LENGTH} value={comment} placeholder="What went well? What should we fix?" onChange={(e) => setComment(e.target.value)} />
+      </label>
+      {error && <div className="call-error" role="alert">{error}</div>}
+      <div className="call-lobby-actions">
+        <button type="submit" className="call-primary" disabled={status === 'sending' || (!rating && !comment.trim())}>
+          {status === 'sending' ? 'Sending…' : 'Send feedback'}
+        </button>
+        <button type="button" className="call-secondary" onClick={onClose}>Skip</button>
+      </div>
+      <p className="call-feedback-note">Only the Crescamus team sees this. The host and other guests don&rsquo;t.</p>
+    </form>
+  );
+}
+
 // ---- demo stand-ins (no Supabase configured) --------------------------------
 
 const demoPerson = (identity, name, extra = {}) => ({
@@ -512,6 +580,7 @@ export default function CallRoom({ request, onClose }) {
   const [facing, setFacing] = useState('user');
   const [error, setError] = useState('');
   const [endedMessage, setEndedMessage] = useState('');
+  const [askFeedback, setAskFeedback] = useState(false);
   const [isHost, setIsHost] = useState(isStart);
   const [callTitle, setCallTitle] = useState('');
   const [toast, setToast] = useState('');
@@ -759,6 +828,9 @@ export default function CallRoom({ request, onClose }) {
                 ? 'You joined this meeting from another device.'
                 : 'You were disconnected from the meeting.',
         );
+        // Not the moment to ask someone who was removed, or whose meeting
+        // simply moved to their other device.
+        setAskFeedback(reason !== DisconnectReason.PARTICIPANT_REMOVED && reason !== DisconnectReason.DUPLICATE_IDENTITY);
         setPhase('ended');
       });
   };
@@ -928,7 +1000,9 @@ export default function CallRoom({ request, onClose }) {
     }
     await roomRef.current?.disconnect();
     roomRef.current = null;
-    onClose();
+    setEndedMessage(endForEveryone ? 'You ended the meeting.' : 'You left the meeting.');
+    setAskFeedback(true);
+    setPhase('ended');
   };
 
   const invite = async () => {
@@ -1225,9 +1299,15 @@ export default function CallRoom({ request, onClose }) {
     body = (
       <div className="call-lobby">
         <div className="call-lobby-card">
-          <h2>Meeting ended</h2>
-          <p>{endedMessage}</p>
-          <button type="button" className="call-primary" onClick={onClose}>Close</button>
+          {askFeedback ? (
+            <MeetingFeedback code={code} message={endedMessage} onClose={onClose} />
+          ) : (
+            <>
+              <h2>Meeting ended</h2>
+              <p>{endedMessage}</p>
+              <button type="button" className="call-primary" onClick={onClose}>Close</button>
+            </>
+          )}
         </div>
       </div>
     );

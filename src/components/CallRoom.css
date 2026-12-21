@@ -1021,3 +1021,45 @@
 }
 .call-meeting-actions button.danger { color: #ffb4b4 !important; }
 .call-meeting-actions button:disabled { opacity: 0.5; }
+
+/* ---- after the meeting ---- */
+
+.call-stars {
+  display: flex;
+  justify-content: center;
+  gap: 4px;
+}
+.call-stars label {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  cursor: pointer;
+}
+.call-stars input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.call-stars svg {
+  fill: transparent;
+  stroke: #6b7689;
+  transition: fill 0.15s, stroke 0.15s;
+}
+.call-stars label.on svg { fill: #e9c46a; stroke: #e9c46a; }
+.call-stars label:has(input:focus-visible) { outline: 2px solid #e9c46a; }
+.call-lobby-card p.call-stars-label {
+  margin: 4px 0 20px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.call-lobby-card p.call-feedback-note {
+  margin: 16px 0 0;
+  font-size: 13px;
+}

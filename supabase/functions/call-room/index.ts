@@ -6,6 +6,7 @@
 //   info     -- what the lobby shows before joining (title, host)
 //   join     -- checks the caller may join, then signs a LiveKit access token
 //   end      -- host only: closes the call for everyone
+//   feedback -- a 1-5 star rating and/or a comment, asked for after a meeting
 //   promote / demote -- host only: make someone a co-host, or undo it
 //   mute     -- host or co-host: mute one person's microphone
 //   mute_all -- host or co-host: mute everyone except the hosts
@@ -40,6 +41,7 @@ const MAX_CALLS_PER_HOUR = 10;
 // LiveKit's free plan allows 100 people connected across all calls at once;
 // capping each call keeps one big call from crowding out everyone else.
 const MAX_PEOPLE_PER_CALL = 30;
+const MAX_FEEDBACK_LENGTH = 1000;
 const CODE_PATTERN = /^[a-z0-9]{10}$/;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -246,6 +248,8 @@ Deno.serve(async (req) => {
     invite?: string;
     scheduled_at?: string;
     description?: string;
+    rating?: number;
+    comment?: string;
   };
   try {
     body = await req.json();
@@ -385,6 +389,25 @@ Deno.serve(async (req) => {
     await admin.from("call_rooms").update({ ended_at: new Date().toISOString() }).eq("id", room.id);
     await roomService("DeleteRoom", room.code, {}).catch(() => {}); // may already be gone
     return json({ ended: true });
+  }
+
+  // Works after the meeting has ended, which is when people are asked.
+  if (body.action === "feedback") {
+    if (!hasStarted(room)) return json({ error: "This meeting hasn't started yet." }, 409);
+    const rating = body.rating ?? null;
+    if (rating !== null && !(Number.isInteger(rating) && rating >= 1 && rating <= 5)) {
+      return json({ error: "Please choose between 1 and 5 stars." }, 400);
+    }
+    const comment = (typeof body.comment === "string" ? body.comment.trim() : "").slice(0, MAX_FEEDBACK_LENGTH);
+    if (rating === null && !comment) return json({ error: "Please choose a rating or write a comment." }, 400);
+    const { error } = await admin
+      .from("meeting_feedback")
+      .upsert({ room_id: room.id, user_id: user.id, rating, comment, created_at: new Date().toISOString() });
+    if (error) {
+      console.error("meeting_feedback:", error.message);
+      return json({ error: "Your feedback couldn't be saved. Please try again." }, 500);
+    }
+    return json({ ok: true });
   }
 
   // ---- moderation ----

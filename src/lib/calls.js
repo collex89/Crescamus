@@ -43,6 +43,8 @@ export const listMeetings = () => callRoom({ action: 'list' });
 export const getCallInfo = (code) => callRoom({ action: 'info', code });
 export const joinCall = (code) => callRoom({ action: 'join', code });
 export const endCall = (code) => callRoom({ action: 'end', code });
+// rating: 1-5 or null; at least one of rating and comment is needed.
+export const sendMeetingFeedback = (code, { rating, comment }) => callRoom({ action: 'feedback', code, rating, comment });
 // action: 'promote' | 'demote' | 'mute' | 'mute_all' | 'remove'
 export const moderateCall = (code, action, target) => callRoom({ action, code, target });
 
