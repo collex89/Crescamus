@@ -23,6 +23,21 @@ import { findVerseReferences, parseVerseQuery, searchBooks, getPostScriptureEmbe
 const MAX_COMPOSER_VIDEO_BYTES = 50 * 1024 * 1024; // 50MB — Supabase's per-file upload limit on our plan; fail fast on the client rather than mid-upload
 const VIDEO_FILE_PATTERN = /\.(mp4|m4v|mov|webm|3gp|3g2|mkv)$/i;
 
+// Returns the image from a paste event, or null to let the paste go through
+// as normal text. Text wins when the clipboard holds both, because Word and
+// some websites put a picture of the copied text alongside it. The file is
+// renamed so its extension matches its type (pasted images often arrive as
+// "image.png" or with no name at all).
+function getPastedImage(e) {
+  const data = e.clipboardData;
+  if (!data || data.getData('text/plain').trim()) return null;
+  const item = Array.from(data.items || []).find(i => i.kind === 'file' && i.type.startsWith('image/'));
+  const blob = item?.getAsFile() || Array.from(data.files || []).find(f => f.type.startsWith('image/'));
+  if (!blob) return null;
+  const ext = ({ 'image/jpeg': 'jpg', 'image/svg+xml': 'svg' })[blob.type] || blob.type.split('/')[1] || 'png';
+  return new File([blob], `pasted-${Date.now()}.${ext}`, { type: blob.type });
+}
+
 // Feed videos: "#t=0.1" makes iPhone Safari show the first frame as a
 // thumbnail (otherwise it's a black box until you press play), and
 // preload="metadata" means scrolling past a video doesn't download it.
@@ -2761,6 +2776,14 @@ export default function App() {
     setComposerMedia({ file, preview: URL.createObjectURL(file), type: isVideo ? 'video' : 'image' });
   };
 
+  const handleComposerPaste = (e) => {
+    const file = getPastedImage(e);
+    if (!file) return;
+    e.preventDefault();
+    setComposerError('');
+    setComposerMedia({ file, preview: URL.createObjectURL(file), type: 'image' });
+  };
+
   const handleCreatePost = async () => {
     const text = newPostText.trim();
     if (!text && !composerMedia && !composerScripture) return;
@@ -3387,6 +3410,13 @@ export default function App() {
       day: 'numeric',
       year: date.getFullYear() !== now.getFullYear() ? 'numeric' : undefined
     });
+  };
+
+  const handleChatPaste = (e) => {
+    const file = getPastedImage(e);
+    if (!file) return;
+    e.preventDefault();
+    setChatImage({ file, preview: URL.createObjectURL(file) });
   };
 
   const handleChatImageChange = (e) => {
@@ -4967,6 +4997,7 @@ export default function App() {
                     placeholder="Type a message..."
                     value={chatInput}
                     onChange={(e) => setChatInput(e.target.value)}
+                    onPaste={handleChatPaste}
                   />
                   <button type="submit" className="comment-submit-btn" disabled={(!chatInput.trim() && !chatImage) || chatSending}>
                     <Icons.Send />
@@ -5082,6 +5113,7 @@ export default function App() {
                         placeholder="Share your faith with the community (or type /verse)..."
                         value={newPostText}
                         onChange={(e) => { setNewPostText(e.target.value); updateInputTokens(e.target, e.target.value, setNewPostText); }}
+                        onPaste={handleComposerPaste}
                         onFocus={() => {
                           setTimeout(() => {
                             composerTextareaRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
