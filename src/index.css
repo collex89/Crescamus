@@ -2002,6 +2002,46 @@ p {
   padding: 10px 14px;
 }
 
+/* Comment and reply box (CommentEditor): grows with the text and shows the
+   same formatting buttons as the post composer once you start writing. */
+.comment-input-box { align-items: flex-end; }
+.comment-editor {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  background: var(--background);
+  transition: border-radius 0.15s ease;
+}
+.comment-editor.is-open { border-radius: 14px; }
+.comment-editor:focus-within { border-color: rgba(var(--primary-rgb), 0.45); }
+.comment-editor .comment-textarea {
+  flex: none; /* .comment-input is flex: 1, which would override the height the editor sets */
+  border: none;
+  background: transparent;
+  border-radius: 0;
+  resize: none;
+  font-family: inherit;
+  line-height: 1.45;
+  display: block;
+  width: 100%;
+  color: var(--text);
+  -webkit-user-select: text;
+  user-select: text;
+}
+.comment-editor-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 6px 4px;
+}
+.comment-editor-tools .composer-format-btn { width: 30px; height: 30px; }
+.comment-char-count { margin-left: auto; font-size: 11px; }
+.comment-input-box .comment-submit-btn { margin-bottom: 4px; }
+.post-detail-input .comment-submit-btn { width: 34px; height: 34px; margin-bottom: 3px; }
+
 .comment-submit-btn:disabled {
   opacity: 0.4;
   cursor: default;

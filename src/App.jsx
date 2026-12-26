@@ -14,6 +14,7 @@ import { PRIVACY_POLICY, TERMS_OF_SERVICE } from './data/legalContent';
 import { MISSION, ABOUT_FEATURES, CONTENT_SOURCING_NOTE, CONTACT_EMAIL, SOCIAL_LINKS } from './data/aboutContent';
 import { startReminderScheduler, requestNotificationPermission, getNotificationPermission, isNotificationSupported, unlockAlarmAudio, syncPushSubscription, getDeviceTimezone } from './lib/reminders';
 import { renderFormattedText, wrapSelection, prefixLines, insertAtCursor } from './lib/textFormatting';
+import CommentEditor, { COMMENT_MAX_LENGTH } from './components/CommentEditor';
 import { downloadVerseImage } from './lib/verseImage';
 import { downloadPostImage } from './lib/postImage';
 import { findVerseReferences, parseVerseQuery, searchBooks, getPostScriptureEmbed, stripScriptureMetadata } from './lib/bibleReferences';
@@ -2298,6 +2299,7 @@ export default function App() {
     const text = commentInputs[postId];
     if (!text || !text.trim()) return;
     const trimmed = text.trim();
+    if (trimmed.length > COMMENT_MAX_LENGTH) return;
     const tempId = `local-${Date.now()}`;
 
     setPosts(prev => prev.map(post => post.originalPostId !== postId ? post : {
@@ -2324,6 +2326,7 @@ export default function App() {
     const text = replyInputs[parentCommentId];
     if (!text || !text.trim()) return;
     const trimmed = text.trim();
+    if (trimmed.length > COMMENT_MAX_LENGTH) return;
     const tempId = `local-${Date.now()}`;
 
     setPosts(prev => prev.map(post => post.originalPostId !== postId ? post : {
@@ -2396,25 +2399,20 @@ export default function App() {
       </button>
 
       {replyingTo === comment.id && (
-        <div className="comment-input-box comment-reply-input-box">
-          <input
-            type="text"
-            className="comment-input"
-            placeholder={`Reply to ${comment.user}...`}
-            value={replyInputs[comment.id] || ''}
-            onChange={(e) => {
-              const v = e.target.value;
-              setReplyInputs({ ...replyInputs, [comment.id]: v });
-              updateInputTokens(e.target, v, (nv) => setReplyInputs(prev => ({ ...prev, [comment.id]: nv })));
-            }}
-            onBlur={() => { setMentionState(null); setCommandState(null); }}
-            onKeyDown={(e) => { if (e.key === 'Enter' && !mentionState && !commandState) handleAddReply(postId, comment.id); }}
-            autoFocus
-          />
-          <button className="comment-submit-btn" onClick={() => handleAddReply(postId, comment.id)}>
-            <Icons.ArrowRight />
-          </button>
-        </div>
+        <CommentEditor
+          className="comment-reply-input-box"
+          Icons={Icons}
+          placeholder={`Reply to ${comment.user}...`}
+          value={replyInputs[comment.id]}
+          onChange={(v, el) => {
+            setReplyInputs(prev => ({ ...prev, [comment.id]: v }));
+            updateInputTokens(el, v, (nv) => setReplyInputs(prev => ({ ...prev, [comment.id]: nv })));
+          }}
+          onBlur={() => { setMentionState(null); setCommandState(null); }}
+          suggestionsOpen={!!(mentionState || commandState)}
+          onSubmit={() => handleAddReply(postId, comment.id)}
+          autoFocus
+        />
       )}
 
       {comment.replies && comment.replies.length > 0 && (
@@ -2640,24 +2638,18 @@ export default function App() {
       {activeCommentPost === post.id && (
         <div className="comments-drawer">
           {post.comments.map((comment) => renderCommentThread(post.originalPostId, comment))}
-          <div className="comment-input-box">
-            <input
-              type="text"
-              className="comment-input"
+          <CommentEditor
+              Icons={Icons}
               placeholder="Share your reflection..."
-              value={commentInputs[post.originalPostId] || ''}
-              onChange={(e) => {
-                const v = e.target.value;
-                setCommentInputs({ ...commentInputs, [post.originalPostId]: v });
-                updateInputTokens(e.target, v, (nv) => setCommentInputs(prev => ({ ...prev, [post.originalPostId]: nv })));
+              value={commentInputs[post.originalPostId]}
+              onChange={(v, el) => {
+                setCommentInputs(prev => ({ ...prev, [post.originalPostId]: v }));
+                updateInputTokens(el, v, (nv) => setCommentInputs(prev => ({ ...prev, [post.originalPostId]: nv })));
               }}
               onBlur={() => { setMentionState(null); setCommandState(null); }}
-              onKeyDown={(e) => { if (e.key === 'Enter' && !mentionState && !commandState) handleAddComment(post.originalPostId); }}
+              suggestionsOpen={!!(mentionState || commandState)}
+              onSubmit={() => handleAddComment(post.originalPostId)}
             />
-            <button className="comment-submit-btn" onClick={() => handleAddComment(post.originalPostId)}>
-              <Icons.ArrowRight />
-            </button>
-          </div>
         </div>
       )}
     </div>
@@ -5740,24 +5732,19 @@ export default function App() {
                       )}
                     </div>
                   </div>
-                  <div className="comment-input-box post-detail-input">
-                    <input
-                      type="text"
-                      className="comment-input"
-                      placeholder="Share your reflection..."
-                      value={commentInputs[detailPost.originalPostId] || ''}
-                      onChange={(e) => {
-                        const v = e.target.value;
-                        setCommentInputs({ ...commentInputs, [detailPost.originalPostId]: v });
-                        updateInputTokens(e.target, v, (nv) => setCommentInputs(prev => ({ ...prev, [detailPost.originalPostId]: nv })));
-                      }}
-                      onBlur={() => { setMentionState(null); setCommandState(null); }}
-                      onKeyDown={(e) => { if (e.key === 'Enter' && !mentionState && !commandState) handleAddComment(detailPost.originalPostId); }}
-                    />
-                    <button className="comment-submit-btn" onClick={() => handleAddComment(detailPost.originalPostId)}>
-                      <Icons.ArrowRight />
-                    </button>
-                  </div>
+                  <CommentEditor
+              className="post-detail-input"
+              Icons={Icons}
+              placeholder="Share your reflection..."
+              value={commentInputs[detailPost.originalPostId]}
+              onChange={(v, el) => {
+                setCommentInputs(prev => ({ ...prev, [detailPost.originalPostId]: v }));
+                updateInputTokens(el, v, (nv) => setCommentInputs(prev => ({ ...prev, [detailPost.originalPostId]: nv })));
+              }}
+              onBlur={() => { setMentionState(null); setCommandState(null); }}
+              suggestionsOpen={!!(mentionState || commandState)}
+              onSubmit={() => handleAddComment(detailPost.originalPostId)}
+            />
                 </div>
               );
             })()}
