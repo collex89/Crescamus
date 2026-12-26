@@ -1827,11 +1827,11 @@ p {
 /* Comments Section in Feed */
 .comments-drawer {
   margin-top: 12px;
-  padding-top: 12px;
-  border-top: 1px dashed var(--border);
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 0;
 }
 
 .comment-row {
@@ -1839,50 +1839,142 @@ p {
   line-height: 1.4;
 }
 
-.comment-user {
-  font-weight: 600;
-  color: var(--text);
-  margin-right: 6px;
+/* A comment, laid out like a reply on X: avatar column on the left with a
+   thread line down to the replies, then name / handle / time, the text, and
+   the action row. */
+.comment-thread {
+  padding: 12px 0 8px;
 }
 
-.comment-text {
-  color: var(--text-secondary);
+.comment-thread + .comment-thread {
+  border-top: 1px solid var(--border);
 }
 
-.comment-row-likeable {
+.comment-item {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
+  align-items: stretch;
+  border-radius: var(--radius-sm);
 }
 
-.comment-like-btn {
+.comment-avatar-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex-shrink: 0;
+  width: 36px;
+}
+
+.comment-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--border);
+  cursor: pointer;
+}
+
+.comment-thread-line {
+  flex: 1;
+  width: 2px;
+  min-height: 10px;
+  margin: 4px 0;
+  border-radius: 1px;
+  background: var(--border);
+}
+
+.comment-main {
+  flex: 1;
+  min-width: 0;
+  padding-bottom: 6px;
+}
+
+.comment-head {
   display: flex;
   align-items: center;
-  gap: 3px;
-  flex-shrink: 0;
-  background: none;
-  border: none;
-  color: var(--text-secondary);
-  cursor: pointer;
-  font-size: 10px;
-  font-weight: 600;
-  padding: 2px;
+  gap: 4px;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.3;
+  white-space: nowrap;
 }
 
-.comment-like-btn svg {
-  width: 13px;
-  height: 13px;
+.comment-user {
+  font-weight: 700;
+  color: var(--text);
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 0;
+  max-width: 62%;
+}
+.comment-head svg { flex-shrink: 0; }
+
+.comment-handle,
+.comment-time {
+  color: var(--text-secondary);
+  font-weight: 400;
+}
+
+.comment-handle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex-shrink: 2;
+}
+
+.comment-time { flex-shrink: 0; }
+
+.comment-text {
+  display: block;
+  margin-top: 3px;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.comment-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 4px 0 0 -7px;
+}
+
+.comment-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 7px;
+  border: none;
+  border-radius: 999px;
+  background: none;
+  color: var(--text-secondary);
+  font-family: var(--font-body);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: var(--transition);
+}
+
+.comment-action-btn svg {
+  width: 16px;
+  height: 16px;
 }
 
 .comment-like-btn.liked {
   color: var(--notification);
 }
 
-.comment-thread + .comment-thread {
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px dashed var(--border);
+/* Hover only on devices with a real pointer, so a tap on a phone doesn't
+   leave the button looking pressed. */
+@media (hover: hover) {
+  .comment-user:hover { text-decoration: underline; }
+  .comment-reply-btn:hover {
+    color: var(--primary);
+    background: rgba(var(--primary-rgb), 0.08);
+  }
+  .comment-like-btn:hover { color: var(--notification); }
 }
 
 /* Briefly flashes the exact comment a notification pointed at, so it's
@@ -1898,39 +1990,34 @@ p {
   100% { background: transparent; }
 }
 
-.comment-reply-btn {
-  background: none;
-  border: none;
-  color: var(--text-secondary);
-  font-size: 10px;
-  font-weight: 600;
-  cursor: pointer;
-  padding: 2px 0;
-  margin-top: 2px;
-}
-
-.comment-reply-btn:hover {
-  color: var(--primary);
+/* Replies sit in the same column as the comment, joined by the thread line. */
+.comment-replies {
+  display: flex;
+  flex-direction: column;
 }
 
 .comment-reply-input-box {
-  margin-top: 6px;
-  margin-left: 18px;
+  margin-top: 2px;
 }
 
-.comment-replies {
-  margin-top: 8px;
-  margin-left: 18px;
-  padding-left: 10px;
-  border-left: 2px solid var(--border);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
+/* Smaller avatars and text in the feed's inline comment drawer. */
+.comments-drawer .comment-avatar-col,
+.comments-drawer .comment-avatar,
+.comments-drawer .comment-input-avatar { width: 30px; }
+.comments-drawer .comment-avatar,
+.comments-drawer .comment-input-avatar { height: 30px; }
+.comments-drawer .comment-head,
+.comments-drawer .comment-text { font-size: 13px; }
 
-.comment-reply-row .comment-user,
-.comment-reply-row .comment-text {
-  font-size: 11.5px;
+.comment-input-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex-shrink: 0;
+  align-self: flex-start;
+  margin-top: 2px;
+  background: var(--border);
 }
 
 .comment-input-box {
@@ -1977,11 +2064,15 @@ p {
 }
 
 .post-detail-comments {
-  padding: 16px;
+  padding: 16px 16px 4px;
   border-top: 8px solid var(--background);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 0;
+}
+
+.post-detail-comments > .settings-section-title {
+  margin-bottom: 4px;
 }
 
 .post-detail-comments .comment-row {

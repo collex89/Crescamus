@@ -16,7 +16,7 @@ const isTouch = () => typeof window !== 'undefined' && window.matchMedia?.('(poi
 // quote and list buttons as the post composer. The buttons appear once you
 // start writing so a closed drawer stays compact.
 export default function CommentEditor({
-  value, onChange, onSubmit, onBlur, placeholder, autoFocus, className = '', suggestionsOpen, Icons,
+  value, onChange, onSubmit, onBlur, placeholder, autoFocus, className = '', suggestionsOpen, Icons, avatar,
 }) {
   const ref = useRef(null);
   const [focused, setFocused] = useState(false);
@@ -41,6 +41,7 @@ export default function CommentEditor({
 
   return (
     <div className={`comment-input-box ${className}`}>
+      {avatar && <img src={avatar} className="comment-input-avatar" alt="" />}
       <div className={`comment-editor ${focused || text ? 'is-open' : ''}`}>
         <textarea
           ref={ref}

@@ -238,6 +238,9 @@ const mapPost = (row, myId, bookmarkedIds) => ({
       .map(c => ({
         id: c.id,
         user: displayName(c.user),
+        username: c.user?.username || '',
+        avatar: avatarOf(c.user),
+        time: timeAgo(c.created_at),
         userIsVerified: !!c.user?.is_verified,
         text: c.text,
         likes: (c.comment_likes || []).length,
@@ -256,7 +259,7 @@ const POST_SELECT = `
   author:profiles!posts_author_id_fkey (id, username, full_name, parish, avatar_url, is_verified),
   likes (user_id),
   reshares (user_id),
-  comments (id, text, created_at, parent_comment_id, user:profiles!comments_user_id_fkey (username, full_name, is_verified), comment_likes (user_id))
+  comments (id, text, created_at, parent_comment_id, user:profiles!comments_user_id_fkey (username, full_name, avatar_url, is_verified), comment_likes (user_id))
 `;
 
 export async function fetchFeed(myId) {

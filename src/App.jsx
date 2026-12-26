@@ -2305,7 +2305,7 @@ export default function App() {
     setPosts(prev => prev.map(post => post.originalPostId !== postId ? post : {
       ...post,
       commentsCount: post.commentsCount + 1,
-      comments: [...post.comments, { id: tempId, user: username || 'User', userIsVerified: myIsVerified, text: trimmed, likes: 0, isLiked: false, replies: [] }]
+      comments: [...post.comments, { id: tempId, user: username || 'User', username: myUsername || '', avatar: myAvatar, time: 'Just now', userIsVerified: myIsVerified, text: trimmed, likes: 0, isLiked: false, replies: [] }]
     }));
     if (isSupabaseConfigured && session) {
       // Swap the temp id for the real one once the insert resolves, so a
@@ -2334,7 +2334,7 @@ export default function App() {
       commentsCount: post.commentsCount + 1,
       comments: post.comments.map(c => c.id !== parentCommentId ? c : {
         ...c,
-        replies: [...(c.replies || []), { id: tempId, user: username || 'User', userIsVerified: myIsVerified, text: trimmed, likes: 0, isLiked: false }]
+        replies: [...(c.replies || []), { id: tempId, user: username || 'User', username: myUsername || '', avatar: myAvatar, time: 'Just now', userIsVerified: myIsVerified, text: trimmed, likes: 0, isLiked: false }]
       })
     }));
     if (isSupabaseConfigured && session) {
@@ -2372,71 +2372,102 @@ export default function App() {
     }
   };
 
-  // Shared by the feed's inline comment drawer and the full post detail
-  // view — a top-level comment plus its one level of replies, a reply
-  // button, and (when open) that comment's reply input.
-  const renderCommentThread = (postId, comment) => (
-    <div key={comment.id} className="comment-thread" data-comment-id={comment.id}>
-      <div className="comment-row-likeable">
-        <span>
-          <span className="comment-user">{comment.user}</span>
-          {comment.userIsVerified && <Icons.Verified size={11} />}
-          <span className="comment-text">{renderFormattedText(comment.text, openPersonProfile, navigateToVerse)}</span>
-        </span>
-        <button
-          className={`comment-like-btn ${comment.isLiked ? 'liked' : ''}`}
-          onClick={() => handleLikeComment(postId, comment.id)}
-        >
-          <Icons.Heart fill={comment.isLiked} />
-          {comment.likes > 0 && <span>{comment.likes}</span>}
-        </button>
-      </div>
-      <button
-        className="comment-reply-btn"
-        onClick={() => setReplyingTo(replyingTo === comment.id ? null : comment.id)}
-      >
-        Reply
-      </button>
-
-      {replyingTo === comment.id && (
-        <CommentEditor
-          className="comment-reply-input-box"
-          Icons={Icons}
-          placeholder={`Reply to ${comment.user}...`}
-          value={replyInputs[comment.id]}
-          onChange={(v, el) => {
-            setReplyInputs(prev => ({ ...prev, [comment.id]: v }));
-            updateInputTokens(el, v, (nv) => setReplyInputs(prev => ({ ...prev, [comment.id]: nv })));
-          }}
-          onBlur={() => { setMentionState(null); setCommandState(null); }}
-          suggestionsOpen={!!(mentionState || commandState)}
-          onSubmit={() => handleAddReply(postId, comment.id)}
-          autoFocus
-        />
-      )}
-
-      {comment.replies && comment.replies.length > 0 && (
-        <div className="comment-replies">
-          {comment.replies.map(reply => (
-            <div key={reply.id} className="comment-row-likeable comment-reply-row" data-comment-id={reply.id}>
-              <span>
-                <span className="comment-user">{reply.user}</span>
-                {reply.userIsVerified && <Icons.Verified size={11} />}
-                <span className="comment-text">{renderFormattedText(reply.text, openPersonProfile, navigateToVerse)}</span>
-              </span>
-              <button
-                className={`comment-like-btn ${reply.isLiked ? 'liked' : ''}`}
-                onClick={() => handleLikeComment(postId, reply.id)}
-              >
-                <Icons.Heart fill={reply.isLiked} />
-                {reply.likes > 0 && <span>{reply.likes}</span>}
-              </button>
-            </div>
-          ))}
+  // One comment laid out like a reply on X: avatar on the left, then the
+  // name, handle and time on one line, the text underneath and the reply
+  // and like buttons below that. Replies use the same layout, smaller.
+  const renderCommentItem = (postId, c, { parentId = null, hasThread = false } = {}) => {
+    const openAuthor = () => { if (c.username) openPersonProfile(c.username); };
+    const replyTarget = parentId || c.id;
+    const startReply = () => {
+      if (replyingTo === replyTarget && !parentId) { setReplyingTo(null); return; }
+      setReplyingTo(replyTarget);
+      // Replying to a reply mentions its author, since replies are one level deep.
+      if (parentId && c.username && c.username !== myUsername) {
+        setReplyInputs(prev => {
+          const cur = prev[replyTarget] || '';
+          const tag = `@${c.username} `;
+          return cur.includes(tag) ? prev : { ...prev, [replyTarget]: tag + cur };
+        });
+      }
+    };
+    return (
+      <div className={`comment-item ${parentId ? 'is-reply' : ''}`} data-comment-id={c.id}>
+        <div className="comment-avatar-col">
+          <img
+            src={c.avatar || api.fallbackAvatar(c.user)}
+            className="comment-avatar"
+            alt=""
+            onClick={openAuthor}
+          />
+          {hasThread && <span className="comment-thread-line" aria-hidden="true" />}
         </div>
-      )}
-    </div>
-  );
+        <div className="comment-main">
+          <div className="comment-head">
+            <span className="comment-user" onClick={openAuthor}>{c.user}</span>
+            {c.userIsVerified && <Icons.Verified size={12} />}
+            {c.username && <span className="comment-handle">@{c.username}</span>}
+            {c.time && <span className="comment-time">· {c.time}</span>}
+          </div>
+          <div className="comment-text">{renderFormattedText(c.text, openPersonProfile, navigateToVerse)}</div>
+          <div className="comment-actions">
+            <button className="comment-action-btn comment-reply-btn" onClick={startReply} aria-label="Reply">
+              <Icons.Comment />
+              <span>Reply</span>
+            </button>
+            <button
+              className={`comment-action-btn comment-like-btn ${c.isLiked ? 'liked' : ''}`}
+              onClick={() => handleLikeComment(postId, c.id)}
+              aria-label={c.isLiked ? 'Unlike' : 'Like'}
+            >
+              <Icons.Heart fill={c.isLiked} />
+              {c.likes > 0 && <span>{c.likes}</span>}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  // Shared by the feed's inline comment drawer and the full post detail
+  // view: a top-level comment, its one level of replies and (when open)
+  // the reply box, joined by a thread line like a conversation on X.
+  const renderCommentThread = (postId, comment) => {
+    const replies = comment.replies || [];
+    const replyOpen = replyingTo === comment.id;
+    return (
+      <div key={comment.id} className="comment-thread">
+        {renderCommentItem(postId, comment, { hasThread: replies.length > 0 || replyOpen })}
+
+        {replies.length > 0 && (
+          <div className="comment-replies">
+            {replies.map((reply, i) => (
+              <div key={reply.id}>
+                {renderCommentItem(postId, reply, { parentId: comment.id, hasThread: i < replies.length - 1 || replyOpen })}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {replyOpen && (
+          <CommentEditor
+            className="comment-reply-input-box"
+            Icons={Icons}
+            avatar={myAvatar}
+            placeholder={`Reply to ${comment.user}...`}
+            value={replyInputs[comment.id]}
+            onChange={(v, el) => {
+              setReplyInputs(prev => ({ ...prev, [comment.id]: v }));
+              updateInputTokens(el, v, (nv) => setReplyInputs(prev => ({ ...prev, [comment.id]: nv })));
+            }}
+            onBlur={() => { setMentionState(null); setCommandState(null); }}
+            suggestionsOpen={!!(mentionState || commandState)}
+            onSubmit={() => handleAddReply(postId, comment.id)}
+            autoFocus
+          />
+        )}
+      </div>
+    );
+  };
 
   // Shared by the main feed and the profile's "My Posts" tab, so a post gets
   // the exact same like/comment/reshare/share treatment no matter where it's
@@ -2640,6 +2671,7 @@ export default function App() {
           {post.comments.map((comment) => renderCommentThread(post.originalPostId, comment))}
           <CommentEditor
               Icons={Icons}
+              avatar={myAvatar}
               placeholder="Share your reflection..."
               value={commentInputs[post.originalPostId]}
               onChange={(v, el) => {
@@ -5735,6 +5767,7 @@ export default function App() {
                   <CommentEditor
               className="post-detail-input"
               Icons={Icons}
+              avatar={myAvatar}
               placeholder="Share your reflection..."
               value={commentInputs[detailPost.originalPostId]}
               onChange={(v, el) => {
