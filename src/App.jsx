@@ -44,6 +44,8 @@ function getPastedImage(e) {
 // preload="metadata" means scrolling past a video doesn't download it.
 const feedVideoSrc = (url) => (url && !url.includes('#') ? `${url}#t=0.1` : url);
 const POST_MAX_LENGTH = 2000; // matches the posts.text check constraint (schema.sql) — shown live so a long post is never silently rejected at submit time
+// Posts longer than this (only possible for an admin-published article) fold behind Read more in the feed.
+const LONG_POST_FOLD = 2000;
 const POST_EDIT_WINDOW_MS = 3 * 60 * 60 * 1000; // matches the RLS policy in migration 027 -- hiding "Edit Post" here is UX, not the actual enforcement, which happens at the database regardless of what this client does
 
 // Whether *this device* still thinks the edit window is open. The real
@@ -2575,7 +2577,7 @@ export default function App() {
       </div>
 
       <div
-        className="feed-text"
+        className={`feed-text ${post.text.length > LONG_POST_FOLD ? 'feed-text-clamped' : ''}`}
         onClick={() => {
           const sel = window.getSelection();
           if (sel && sel.toString().trim().length > 0) return;
@@ -2591,6 +2593,11 @@ export default function App() {
           post.scriptureRef
         )}
       </div>
+      {/* Only an article-length post (published over the normal limit) is
+          folded in the feed; the full text opens on the post page. */}
+      {post.text.length > LONG_POST_FOLD && (
+        <button className="feed-read-more" onClick={() => setActivePostId(post.id)}>Read more</button>
+      )}
       {post.video && <video src={feedVideoSrc(post.video)} className="feed-image" controls playsInline preload="metadata" />}
       {post.image && <img src={post.image} className="feed-image" alt="post content" onClick={() => setActivePostId(post.id)} style={{ cursor: 'pointer' }} />}
 
@@ -6143,7 +6150,7 @@ export default function App() {
                         </div>
                       </div>
                     </div>
-                    <div className="feed-text">{renderFormattedText(quoteReshareTarget.text, openPersonProfile, navigateToVerse)}</div>
+                    <div className={`feed-text ${quoteReshareTarget.text.length > LONG_POST_FOLD ? 'feed-text-clamped' : ''}`}>{renderFormattedText(quoteReshareTarget.text, openPersonProfile, navigateToVerse)}</div>
                     {quoteReshareTarget.video && <video src={feedVideoSrc(quoteReshareTarget.video)} className="feed-image" controls playsInline preload="metadata" />}
                     {quoteReshareTarget.image && <img src={quoteReshareTarget.image} className="feed-image" alt="post content" />}
                   </div>
