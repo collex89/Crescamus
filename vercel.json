@@ -1,7 +1,9 @@
 {
   "rewrites": [
     { "source": "/install", "destination": "/index.html" },
-    { "source": "/call/:code", "destination": "/index.html" }
+    { "source": "/call/:code", "destination": "/index.html" },
+    { "source": "/book/:id/:chapter", "destination": "/book/:id/index.html" },
+    { "source": "/book/:id", "destination": "/index.html" }
   ],
   "headers": [
     {

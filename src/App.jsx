@@ -8,7 +8,9 @@ import GetAppButton, { InstallLinkSheet } from './components/GetAppButton';
 import CallHost from './components/CallHost';
 import { openCall, callLink, callCodeFromUrl } from './lib/calls';
 import { loadBibleChapter, versionHasBook, BIBLE_VERSIONS } from './lib/bible';
-import { loadBookChapter, BOOKS_LIBRARY } from './lib/books';
+import { loadBookChapter, BOOKS_LIBRARY, bookLink, captureBookLinkFromUrl, chapterLabel, chapterPlace, clearPendingBook, pendingBook } from './lib/books';
+import BookChapter from './components/BookChapter';
+import BookContents from './components/BookContents';
 import { getDailyVerse } from './data/dailyVerses';
 import { PRIVACY_POLICY, TERMS_OF_SERVICE } from './data/legalContent';
 import { MISSION, ABOUT_FEATURES, CONTENT_SOURCING_NOTE, CONTACT_EMAIL, SOCIAL_LINKS } from './data/aboutContent';
@@ -55,6 +57,9 @@ const POST_EDIT_WINDOW_MS = 3 * 60 * 60 * 1000; // matches the RLS policy in mig
 // decides whether to show "Edit Post" at all, so someone doesn't tap it,
 // write out an edit, and have it silently rejected a moment later.
 const canEditPost = (post) => (Date.now() - new Date(post.createdAt).getTime()) < POST_EDIT_WINDOW_MS;
+
+// Runs once at load, before anything can redirect away from /book/<id>.
+captureBookLinkFromUrl();
 
 const getPostIdFromHash = () => {
   const match = window.location.hash.match(/^#post=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i);
@@ -671,6 +676,7 @@ export default function App() {
   const [saintSearchQuery, setSaintSearchQuery] = useState('');
   const [activeSaint, setActiveSaint] = useState(null);
   const [copiedSaintShare, setCopiedSaintShare] = useState(false);
+  const [copiedBookShare, setCopiedBookShare] = useState(false);
   const [activePerson, setActivePerson] = useState(null); // user id
   const [notificationsOpen, setNotificationsOpen] = useState(false);
 
@@ -3240,6 +3246,38 @@ export default function App() {
     setSubView('bookReader');
   };
 
+  // Someone arrived through a shared /book/ link: open that book once
+  // they're in (straight away, or as soon as they've signed in).
+  useEffect(() => {
+    if (!isLoggedIn || passwordRecoveryMode) return;
+    const shared = pendingBook();
+    clearPendingBook();
+    if (!shared) return;
+    if (shared.chapter) {
+      openBookAtChapter(shared.book, shared.chapter);
+    } else {
+      handleSelectClassicBook(shared.book);
+      setSubView('booksLibrary');
+    }
+    // Only the moment of getting in matters, not later re-renders.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLoggedIn, passwordRecoveryMode]);
+
+  // Shares a link to a whole book, or to one chapter when it's given.
+  const shareBookLink = async (book, chapterNum) => {
+    const url = bookLink(book, chapterNum);
+    if (typeof navigator !== 'undefined' && navigator.share) {
+      const what = chapterNum ? `${book.title}, ${chapterLabel(book, chapterNum)}` : book.title;
+      try { await navigator.share({ title: `${what} | Crescamus`, text: `Read ${what} by ${book.author} on Crescamus`, url }); } catch {}
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedBookShare(true);
+      setTimeout(() => setCopiedBookShare(false), 1500);
+    } catch {}
+  };
+
   // Home's Continue Reading banner action -- jumps straight into reading
   // mode at exactly the chapter latestReadingProgress recorded, for
   // whichever of the two reading features (Bible or Catholic Classics)
@@ -4158,6 +4196,14 @@ export default function App() {
 
               <h1 className="welcome-title">Crescamus</h1>
               <p className="welcome-tagline">Growing Together in Christ</p>
+              {(() => {
+                const shared = pendingBook();
+                return shared && (
+                  <p className="welcome-shared-book">
+                    Sign in or join to read <strong>{shared.book.title}</strong> by {shared.book.author}
+                  </p>
+                );
+              })()}
               <p className="welcome-vibe">Come as you are. Sit with Scripture, walk with the Saints, let sacred music still your heart, and grow alongside people who are actually praying, not just posting.</p>
             </div>
 
@@ -5926,32 +5972,49 @@ export default function App() {
                         <p style={{ fontSize: '12.5px', color: 'var(--text-secondary)', lineHeight: 1.5 }}>{selectedClassicBook.description}</p>
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', marginTop: '12px', paddingTop: '10px', borderTop: '1px solid var(--border)' }}>
                           <span style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>{selectedClassicBook.totalChapters} Chapters · {selectedClassicBook.license}</span>
+                          <button
+                            className="filter-pill book-share-pill"
+                            onClick={() => shareBookLink(selectedClassicBook)}
+                          >
+                            {copiedBookShare ? <Icons.Check /> : <Icons.Share />}
+                            {copiedBookShare ? 'Link copied' : 'Share book'}
+                          </button>
                           {classicBookProgressChapter && (
                             <button
                               className="filter-pill active"
                               style={{ fontSize: '11px', padding: '4px 10px', cursor: 'pointer' }}
                               onClick={() => openBookAtChapter(selectedClassicBook, classicBookProgressChapter)}
                             >
-                              Resume Ch. {classicBookProgressChapter}
+                              Resume {selectedClassicBook.parts ? chapterLabel(selectedClassicBook, classicBookProgressChapter) : `Ch. ${classicBookProgressChapter}`}
                             </button>
                           )}
                         </div>
                       </div>
 
-                      <h4 className="settings-section-title" style={{ margin: '8px 0 12px' }}>Select Chapter</h4>
-                      <div className="chapter-grid" style={{ marginBottom: '32px' }}>
-                        {Array.from({ length: selectedClassicBook.totalChapters }, (_, i) => i + 1).map(num => (
-                          <button
-                            key={num}
-                            className={`chapter-cell ${
-                              (activeBook?.id === selectedClassicBook.id ? activeBookChapter : classicBookProgressChapter) === num ? 'active' : ''
-                            }`}
-                            onClick={() => openBookAtChapter(selectedClassicBook, num)}
-                          >
-                            {num}
-                          </button>
-                        ))}
-                      </div>
+                      {selectedClassicBook.parts ? (
+                        <BookContents
+                          book={selectedClassicBook}
+                          current={activeBook?.id === selectedClassicBook.id ? activeBookChapter : classicBookProgressChapter}
+                          onOpen={(num) => openBookAtChapter(selectedClassicBook, num)}
+                        />
+                      ) : (
+                        <>
+                          <h4 className="settings-section-title" style={{ margin: '8px 0 12px' }}>Select Chapter</h4>
+                          <div className="chapter-grid" style={{ marginBottom: '32px' }}>
+                            {Array.from({ length: selectedClassicBook.totalChapters }, (_, i) => i + 1).map(num => (
+                              <button
+                                key={num}
+                                className={`chapter-cell ${
+                                  (activeBook?.id === selectedClassicBook.id ? activeBookChapter : classicBookProgressChapter) === num ? 'active' : ''
+                                }`}
+                                onClick={() => openBookAtChapter(selectedClassicBook, num)}
+                              >
+                                {num}
+                              </button>
+                            ))}
+                          </div>
+                        </>
+                      )}
                     </div>
                   </>
                 ) : (
@@ -5998,10 +6061,11 @@ export default function App() {
                   <h3 style={{ maxWidth: '200px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{activeBook.title}</h3>
                   <button
                     className="icon-btn"
-                    title="Select Chapter"
-                    onClick={() => { setSelectedClassicBook(activeBook); setSubView('booksLibrary'); }}
+                    title={copiedBookShare ? 'Link copied' : 'Share this chapter'}
+                    aria-label={copiedBookShare ? 'Link copied' : 'Share this chapter'}
+                    onClick={() => shareBookLink(activeBook, activeBookChapter)}
                   >
-                    <Icons.BookOpen />
+                    {copiedBookShare ? <Icons.Check /> : <Icons.Share />}
                   </button>
                 </div>
                 <div
@@ -6016,7 +6080,11 @@ export default function App() {
                       onClick={() => { setSelectedClassicBook(activeBook); setSubView('booksLibrary'); }}
                       title="Click to jump to any chapter"
                     >
-                      <span>Chapter {activeBookChapter} of {activeBook.totalChapters}</span>
+                      <span>
+                        {activeBook.parts
+                          ? `${chapterLabel(activeBook, activeBookChapter)} of ${chapterPlace(activeBook, activeBookChapter).part.count}`
+                          : `Chapter ${activeBookChapter} of ${activeBook.totalChapters}`}
+                      </span>
                       <Icons.ChevronDown />
                     </button>
                   </div>
@@ -6024,6 +6092,8 @@ export default function App() {
                     <div className="verse-skeleton-group">
                       {[...Array(6)].map((_, i) => <div key={i} className="verse-skeleton" />)}
                     </div>
+                  ) : typeof bookChapterText === 'object' ? (
+                    <BookChapter book={activeBook} {...chapterPlace(activeBook, activeBookChapter)} chapter={bookChapterText} />
                   ) : (
                     <p className="reading-text" style={{ whiteSpace: 'pre-line', lineHeight: 1.7, fontSize: '14.5px' }}>{bookChapterText}</p>
                   )}
@@ -6039,8 +6109,8 @@ export default function App() {
                         </span>
                         <span>
                           {isCurrentBookChapterCompleted
-                            ? `Chapter ${activeBookChapter} completed today`
-                            : `Reading Chapter ${activeBookChapter}`}
+                            ? `${chapterLabel(activeBook, activeBookChapter)} completed today`
+                            : `Reading ${chapterLabel(activeBook, activeBookChapter)}`}
                         </span>
                       </div>
                       <button
@@ -6453,7 +6523,7 @@ export default function App() {
                       <div className="card" style={{ marginBottom: '16px', background: 'linear-gradient(135deg, rgba(30,58,138,0.1), rgba(212,175,55,0.05))', border: '1px solid rgba(var(--secondary-rgb), 0.3)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer' }} onClick={resumeReading}>
                         <div>
                           <h4 style={{ color: 'var(--primary)', fontSize: '14px' }}>Continue Reading</h4>
-                          <p style={{ fontSize: '11px', marginTop: '2px' }}>{label} · Chapter {latestReadingProgress.chapter}</p>
+                          <p style={{ fontSize: '11px', marginTop: '2px' }}>{label} · {chapterLabel(isBible ? null : BOOKS_LIBRARY.find(b => b.id === latestReadingProgress.content_id), latestReadingProgress.chapter)}</p>
                         </div>
                         <span style={{ color: 'var(--secondary)', display: 'flex' }}><Icons.ChevronRight /></span>
                       </div>

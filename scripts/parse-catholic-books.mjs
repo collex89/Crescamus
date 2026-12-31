@@ -92,20 +92,7 @@ function cleanParagraphs(text) {
 }
 
 const BOOKS = [
-  {
-    id: 'imitation-of-christ',
-    file: 'imitation_of_christ.txt',
-    title: 'The Imitation of Christ',
-    // "CHAPTER I" then a title line then body -- the title line is kept
-    // as part of the chapter's own text rather than split into a separate
-    // field, matching how saint bios are already stored as one string.
-    chapterRegex: /^CHAPTER [IVXLC]+\s*$/gm,
-    stripFootnoteParagraph: /^\(\d+\)/,
-    // What's left after that is bare inline pointers ("(1)", "(2)") with
-    // no text of their own -- safe to remove directly.
-    footnoteRegex: /\(\d+\)/g,
-    expectedChapters: 114,
-  },
+  // The Imitation of Christ has its own script: scripts/build-imitation.mjs
   {
     id: 'confessions',
     file: 'confessions_augustine.txt',

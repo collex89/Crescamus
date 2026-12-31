@@ -6043,3 +6043,117 @@ a.settings-row {
   border: 2px solid var(--background);
 }
 .story-title.story-title-wide { max-width: 80px; }
+
+/* ----------------------------------------------------
+   Catholic Classics: contents page and structured chapters
+   ---------------------------------------------------- */
+.book-share-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  padding: 4px 10px;
+}
+.book-share-pill svg { width: 13px; height: 13px; }
+
+.book-contents { padding-bottom: 32px; }
+.book-contents-jump {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 20px;
+}
+.book-contents section { margin-bottom: 28px; scroll-margin-top: 12px; }
+.book-contents h4 { font-size: 16px; }
+.book-contents-subtitle {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  margin: 2px 0 8px;
+}
+.book-contents ol { list-style: none; margin: 0; padding: 0; }
+.book-contents li { border-top: 1px solid var(--border); }
+.book-contents li button {
+  display: flex;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.45;
+  text-align: left;
+  cursor: pointer;
+}
+.book-contents li button span {
+  flex: 0 0 22px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.book-contents li button.active {
+  background: rgba(var(--primary-rgb), 0.08);
+  color: var(--primary);
+  font-weight: 600;
+}
+.book-contents li button.active span { color: inherit; }
+
+.book-chapter {
+  max-width: 640px;
+  margin: 0 auto;
+  font-size: 16px;
+  line-height: 1.75;
+  color: var(--text);
+}
+.book-chapter > p { margin: 0 0 18px; color: inherit; font-size: inherit; line-height: inherit; }
+.book-title-page { text-align: center; padding: 20px 0 24px; }
+.book-title-page h1 { font-size: 28px; line-height: 1.2; }
+.book-title-page p { margin-top: 6px; font-size: 14px; color: var(--text-secondary); }
+.book-part-opening {
+  text-align: center;
+  padding: 18px 12px;
+  margin-bottom: 28px;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+.book-part-opening span { font-family: var(--font-display); font-size: 18px; font-weight: 600; }
+.book-part-opening p { margin-top: 2px; font-size: 14px; color: var(--text-secondary); }
+.book-chapter-number { font-size: 13px; color: var(--text-secondary); }
+.book-chapter-title { margin: 2px 0 20px; font-size: 21px; line-height: 1.35; text-wrap: balance; }
+.book-heading { margin: 28px 0 10px; font-size: 16.5px; line-height: 1.4; }
+.book-chapter > .book-voice {
+  margin: 4px 0 12px;
+  font-style: italic;
+  color: var(--text-secondary);
+}
+.book-chapter > .book-prelude { margin-bottom: 28px; }
+.book-chapter > .book-verse { padding-left: 24px; font-style: italic; }
+.book-para-number {
+  margin-right: 7px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--primary);
+  user-select: none;
+}
+.book-ref { margin-left: 1px; font-size: 10.5px; line-height: 0; color: var(--text-secondary); }
+.book-refs {
+  margin-top: 28px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+.book-refs h3 { margin-bottom: 4px; font-size: 13px; }
+.book-refs ol { margin: 0; padding-left: 20px; }
+
+.welcome-shared-book {
+  max-width: 300px;
+  margin: 0 0 12px;
+  font-size: 14px;
+  line-height: 1.5;
+  text-align: center;
+  color: var(--text);
+}
