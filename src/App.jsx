@@ -722,7 +722,7 @@ export default function App() {
   const [selectedClassicBook, setSelectedClassicBook] = useState(null); // classic book chosen to pick a chapter
   const [classicBookProgressChapter, setClassicBookProgressChapter] = useState(null); // saved progress chapter for chosen book
   const [activeBookChapter, setActiveBookChapter] = useState(1);
-  const [bookChapterText, setBookChapterText] = useState('');
+  const [bookChapterContent, setBookChapterContent] = useState(null);
   const [bookChapterLoading, setBookChapterLoading] = useState(false);
   // The single most recently updated reading_progress row across both
   // Bible and Books, for Home's "Continue Reading" banner. null until
@@ -1247,9 +1247,9 @@ export default function App() {
     if (!activeBook) return;
     let cancelled = false;
     setBookChapterLoading(true);
-    loadBookChapter(activeBook.id, activeBookChapter).then(text => {
+    loadBookChapter(activeBook.id, activeBookChapter).then(chapter => {
       if (!cancelled) {
-        setBookChapterText(text || '');
+        setBookChapterContent(chapter);
         setBookChapterLoading(false);
       }
     });
@@ -3242,7 +3242,7 @@ export default function App() {
     setActiveBook(book);
     setSelectedClassicBook(book);
     setActiveBookChapter(chapterNum);
-    setBookChapterText('');
+    setBookChapterContent(null);
     setSubView('bookReader');
   };
 
@@ -3301,7 +3301,7 @@ export default function App() {
       setActiveBook(book);
       setSelectedClassicBook(book);
       setActiveBookChapter(chapter);
-      setBookChapterText('');
+      setBookChapterContent(null);
       setSubView('bookReader');
     }
   };
@@ -5971,7 +5971,7 @@ export default function App() {
                         <p style={{ fontSize: '12px', color: 'var(--secondary)', marginBottom: '6px' }}>{selectedClassicBook.author}</p>
                         <p style={{ fontSize: '12.5px', color: 'var(--text-secondary)', lineHeight: 1.5 }}>{selectedClassicBook.description}</p>
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', marginTop: '12px', paddingTop: '10px', borderTop: '1px solid var(--border)' }}>
-                          <span style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>{selectedClassicBook.totalChapters} Chapters · {selectedClassicBook.license}</span>
+                          <span style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>{selectedClassicBook.totalChapters} {selectedClassicBook.chapterWord || 'Chapter'}s · {selectedClassicBook.license}</span>
                           <button
                             className="filter-pill book-share-pill"
                             onClick={() => shareBookLink(selectedClassicBook)}
@@ -5985,36 +5985,17 @@ export default function App() {
                               style={{ fontSize: '11px', padding: '4px 10px', cursor: 'pointer' }}
                               onClick={() => openBookAtChapter(selectedClassicBook, classicBookProgressChapter)}
                             >
-                              Resume {selectedClassicBook.parts ? chapterLabel(selectedClassicBook, classicBookProgressChapter) : `Ch. ${classicBookProgressChapter}`}
+                              Resume {chapterLabel(selectedClassicBook, classicBookProgressChapter)}
                             </button>
                           )}
                         </div>
                       </div>
 
-                      {selectedClassicBook.parts ? (
-                        <BookContents
-                          book={selectedClassicBook}
-                          current={activeBook?.id === selectedClassicBook.id ? activeBookChapter : classicBookProgressChapter}
-                          onOpen={(num) => openBookAtChapter(selectedClassicBook, num)}
-                        />
-                      ) : (
-                        <>
-                          <h4 className="settings-section-title" style={{ margin: '8px 0 12px' }}>Select Chapter</h4>
-                          <div className="chapter-grid" style={{ marginBottom: '32px' }}>
-                            {Array.from({ length: selectedClassicBook.totalChapters }, (_, i) => i + 1).map(num => (
-                              <button
-                                key={num}
-                                className={`chapter-cell ${
-                                  (activeBook?.id === selectedClassicBook.id ? activeBookChapter : classicBookProgressChapter) === num ? 'active' : ''
-                                }`}
-                                onClick={() => openBookAtChapter(selectedClassicBook, num)}
-                              >
-                                {num}
-                              </button>
-                            ))}
-                          </div>
-                        </>
-                      )}
+                      <BookContents
+                        book={selectedClassicBook}
+                        current={activeBook?.id === selectedClassicBook.id ? activeBookChapter : classicBookProgressChapter}
+                        onOpen={(num) => openBookAtChapter(selectedClassicBook, num)}
+                      />
                     </div>
                   </>
                 ) : (
@@ -6042,7 +6023,7 @@ export default function App() {
                             <span style={{ color: 'var(--secondary)', display: 'flex', marginTop: '4px' }}><Icons.ChevronRight /></span>
                           </div>
                           <p style={{ fontSize: '12.5px', color: 'var(--text-secondary)', lineHeight: 1.5 }}>{book.description}</p>
-                          <p style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '8px' }}>{book.totalChapters} chapters · {book.license}</p>
+                          <p style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '8px' }}>{book.totalChapters} {(book.chapterWord || 'Chapter').toLowerCase()}s · {book.license}</p>
                         </div>
                       ))}
                     </div>
@@ -6081,9 +6062,7 @@ export default function App() {
                       title="Click to jump to any chapter"
                     >
                       <span>
-                        {activeBook.parts
-                          ? `${chapterLabel(activeBook, activeBookChapter)} of ${chapterPlace(activeBook, activeBookChapter).part.count}`
-                          : `Chapter ${activeBookChapter} of ${activeBook.totalChapters}`}
+                        {chapterLabel(activeBook, activeBookChapter)} of {chapterPlace(activeBook, activeBookChapter).part?.count || activeBook.totalChapters}
                       </span>
                       <Icons.ChevronDown />
                     </button>
@@ -6092,10 +6071,8 @@ export default function App() {
                     <div className="verse-skeleton-group">
                       {[...Array(6)].map((_, i) => <div key={i} className="verse-skeleton" />)}
                     </div>
-                  ) : typeof bookChapterText === 'object' ? (
-                    <BookChapter book={activeBook} {...chapterPlace(activeBook, activeBookChapter)} chapter={bookChapterText} />
-                  ) : (
-                    <p className="reading-text" style={{ whiteSpace: 'pre-line', lineHeight: 1.7, fontSize: '14.5px' }}>{bookChapterText}</p>
+                  ) : bookChapterContent && (
+                    <BookChapter book={activeBook} {...chapterPlace(activeBook, activeBookChapter)} chapter={bookChapterContent} />
                   )}
 
                   {/* Chapter completion badge -- shows only once goal

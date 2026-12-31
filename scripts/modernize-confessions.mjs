@@ -1,9 +1,9 @@
-// One-time migration: modernizes Confessions' "Thou/Thee/Thy/Thine/Ye" address
+// Modernizes Confessions' "Thou/Thee/Thy/Thine/Ye" address
 // to God (and its matching archaic verb conjugations -- "resistest",
 // "createdst", "loveth", "hath", etc.) into plain modern English, since
 // Augustine wrote the whole book as a direct second-person prayer and the
 // Pusey translation (1838, the only public-domain English edition -- see
-// scripts/parse-catholic-books.mjs) renders that address in Early Modern
+// scripts/build-classics.mjs) renders that address in Early Modern
 // English throughout. No modern-English public-domain translation exists to
 // swap in instead (checked Gutenberg's other Confessions listings; all are
 // the same Pusey text), so this rewrites the verb forms and pronouns in
@@ -17,12 +17,7 @@
 // "harvest"/"interest", conjunctions like "against"/"whilst") are
 // deliberately left out of the map and pass through untouched.
 //
-// Run with: node scripts/modernize-confessions.mjs
-// Writes:   src/data/books/confessions/<1-13>.json
-
-import { readFileSync, writeFileSync } from 'fs';
-
-const DIR = 'src/data/books/confessions';
+// Used by scripts/build-classics.mjs, which builds the book.
 
 // lowercase archaic form -> lowercase modern form. Case of the actual match
 // (Title Case vs lowercase) is reapplied at replace time, never taken from
@@ -189,7 +184,7 @@ function applyCase(match, replacement) {
   return replacement;
 }
 
-function modernizeText(text) {
+export function modernizeText(text) {
   let out = text;
 
   // Verb map first, while "Thou/Thee" (needed by a few disambiguation
@@ -220,12 +215,3 @@ function modernizeText(text) {
 
   return out;
 }
-
-for (let i = 1; i <= 13; i++) {
-  const filePath = `${DIR}/${i}.json`;
-  const text = JSON.parse(readFileSync(filePath, 'utf8'));
-  const modernized = modernizeText(text);
-  writeFileSync(filePath, JSON.stringify(modernized));
-  console.log(`✓ chapter ${i}: ${text.length} -> ${modernized.length} chars`);
-}
-console.log('\nDone.');

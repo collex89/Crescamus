@@ -1,5 +1,5 @@
 // Catholic spiritual classics, self-hosted and offline-capable, one JSON
-// file per chapter (see scripts/parse-catholic-books.mjs). Same lazy-per-
+// file per chapter (see scripts/build-classics.mjs). Same lazy-per-
 // chapter approach as the Bible (src/lib/bible.js): Vite code-splits each
 // chapter into its own chunk, so opening a book only ever downloads the
 // chapter actually being read, not the whole work.
@@ -9,8 +9,7 @@ export { BOOKS_LIBRARY };
 
 const bookModules = import.meta.glob('../data/books/*/*.json');
 
-// A plain string for most books; { title, blocks, refs } for The Imitation
-// of Christ (see scripts/build-imitation.mjs).
+// Resolves to { title, summary?, blocks, refs }, which BookChapter renders.
 export async function loadBookChapter(bookId, chapterNum) {
   const importer = bookModules[`../data/books/${bookId}/${chapterNum}.json`];
   if (!importer) return null;
@@ -18,8 +17,9 @@ export async function loadBookChapter(bookId, chapterNum) {
   return mod.default;
 }
 
-// Chapters are stored and saved as one running number (1-114), but a book in
-// several parts numbers them afresh in each: 26 is Book Two, Chapter 1.
+// Chapters are stored and saved as one running number, but a book in several
+// parts numbers them afresh in each: chapter 26 of The Imitation of Christ is
+// Book Two, Chapter 1. Books without parts keep the running number.
 export function chapterPlace(book, chapterNum) {
   let first = 1;
   for (const part of book?.parts || []) {
@@ -31,7 +31,8 @@ export function chapterPlace(book, chapterNum) {
 
 export function chapterLabel(book, chapterNum) {
   const { part, number } = chapterPlace(book, chapterNum);
-  return part ? `${part.title}, Chapter ${number}` : `Chapter ${number}`;
+  const chapter = `${book?.chapterWord || 'Chapter'} ${number}`;
+  return part ? `${part.title}, ${chapter}` : chapter;
 }
 
 // ---- links to a book: /book/<id> or /book/<id>/<chapter> --------------------

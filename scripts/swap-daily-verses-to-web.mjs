@@ -1,7 +1,7 @@
 // One-time migration: replaces DAILY_VERSES' hand-copied Douay-Rheims
 // wording with the exact text from the app's own WEB data (src/data/bible-web/),
 // pulled programmatically rather than retyped by hand -- same reasoning as
-// scripts/parse-catholic-books.mjs: 164 verses is exactly the kind of volume
+// scripts/build-classics.mjs: 164 verses is exactly the kind of volume
 // where a manual transcription slip goes unnoticed.
 //
 // Run with: node scripts/swap-daily-verses-to-web.mjs

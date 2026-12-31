@@ -1,16 +1,17 @@
-// The contents page of a book in several parts: each part with its chapters
-// listed by title. Shortcuts at the top jump between the parts.
+// A book's contents page: its chapters listed by title, under their parts if
+// it has any. Shortcuts at the top jump between the parts.
 import { useRef } from 'react';
 
 export default function BookContents({ book, current, onOpen }) {
   const partRefs = useRef([]);
-  const parts = book.parts.map((part, i) => ({
+  const listed = book.parts || [{ title: 'Contents', count: book.totalChapters }];
+  const parts = listed.map((part, i) => ({
     ...part,
-    first: 1 + book.parts.slice(0, i).reduce((sum, p) => sum + p.count, 0),
+    first: 1 + listed.slice(0, i).reduce((sum, p) => sum + p.count, 0),
   }));
   return (
     <div className="book-contents">
-      <div className="book-contents-jump">
+      {book.parts && <div className="book-contents-jump">
         {parts.map((part, i) => (
           <button
             key={part.title}
@@ -20,11 +21,11 @@ export default function BookContents({ book, current, onOpen }) {
             {part.title}
           </button>
         ))}
-      </div>
+      </div>}
       {parts.map((part, i) => (
         <section key={part.title} ref={(el) => { partRefs.current[i] = el; }}>
           <h4>{part.title}</h4>
-          <p className="book-contents-subtitle">{part.subtitle}</p>
+          {part.subtitle && <p className="book-contents-subtitle">{part.subtitle}</p>}
           <ol>
             {Array.from({ length: part.count }, (_, k) => part.first + k).map((num) => (
               <li key={num}>

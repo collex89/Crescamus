@@ -6065,6 +6065,7 @@ a.settings-row {
 }
 .book-contents section { margin-bottom: 28px; scroll-margin-top: 12px; }
 .book-contents h4 { font-size: 16px; }
+.book-contents h4 + ol { margin-top: 8px; }
 .book-contents-subtitle {
   font-size: 12.5px;
   color: var(--text-secondary);
@@ -6122,6 +6123,15 @@ a.settings-row {
 .book-part-opening p { margin-top: 2px; font-size: 14px; color: var(--text-secondary); }
 .book-chapter-number { font-size: 13px; color: var(--text-secondary); }
 .book-chapter-title { margin: 2px 0 20px; font-size: 21px; line-height: 1.35; text-wrap: balance; }
+/* the title's margin belongs under the summary when there is one */
+.book-chapter-title:has(+ .book-chapter-summary) { margin-bottom: 6px; }
+.book-chapter > .book-chapter-summary {
+  margin-bottom: 24px;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+.book-break { width: 64px; margin: 28px auto; border: 0; border-top: 1px solid var(--border); }
 .book-heading { margin: 28px 0 10px; font-size: 16.5px; line-height: 1.4; }
 .book-chapter > .book-voice {
   margin: 4px 0 12px;
@@ -6129,7 +6139,7 @@ a.settings-row {
   color: var(--text-secondary);
 }
 .book-chapter > .book-prelude { margin-bottom: 28px; }
-.book-chapter > .book-verse { padding-left: 24px; font-style: italic; }
+.book-chapter > .book-verse { white-space: pre-line; padding-left: 24px; font-style: italic; }
 .book-para-number {
   margin-right: 7px;
   font-size: 12px;

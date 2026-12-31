@@ -1,6 +1,6 @@
 // Builds The Imitation of Christ from the Gutenberg text (ebook 1653, Benham
 // translation) into structured chapters. It has its own script, separate from
-// parse-catholic-books.mjs, because the book is really four Books whose
+// build-classics.mjs, because the book is really four Books whose
 // chapter numbers restart, with headings, "Voice of Christ/Disciple" lines,
 // numbered paragraphs and Scripture footnotes that a flat string loses.
 //
